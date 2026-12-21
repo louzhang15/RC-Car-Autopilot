@@ -2,7 +2,7 @@
 
 This graph is primarily a persistent retrieval index for Claude and Codex. Both follow [the shared project instructions](../AGENTS.md): query first with a small output budget, then read only relevant source sections. The HTML viewer is optional.
 
-The graph maps the project's requirements and proposed architecture. It describes a planned rover; it is not evidence of implemented software or validated hardware.
+The graph maps the project's requirements and proposed architecture. It also indexes the bench prototype. Hardware validation is still pending.
 
 ## Open the graph
 
@@ -27,8 +27,8 @@ Do not load the entire graph JSON or report into every conversation. Narrow trun
 
 ## Refresh
 
-Ask a Graphify-enabled coding assistant to rebuild the project graph after requirements or architecture changes. This initial graph uses semantic extraction from `README.md`, `docs/product-requirements.md`, and `docs/implementation-plan.md` because the repository has no application code yet. Generated graph files are excluded from their own source corpus.
+Ask a Graphify-enabled coding assistant to rebuild the project graph after requirements or architecture changes. This initial graph uses semantic extraction from `README.md`, `docs/product-requirements.md`, and `docs/implementation-plan.md` alongside code extraction for the bench prototype. Generated graph files are excluded from their own source corpus.
 
-Once code exists, use `graphify update .` after code edits. A code-only refresh does not replace the semantic document pass; rebuild document relationships when their sources change. Keep chat logs, credentials, and unrelated documents out of the corpus.
+Use `graphify update .` after code edits. A code-only refresh does not replace the semantic document pass; rebuild document relationships when their sources change. Keep chat logs, credentials, and unrelated documents out of the corpus.
 
 Machine-specific interpreter/root paths, caches, and intermediate files are ignored by Git. Share only the viewer, graph data, report, and this guide. Extraction token usage is unavailable from the host sub-agent tool and must not be interpreted as zero cost.

@@ -11,3 +11,10 @@ graphify-out/memory/
 !.env.example
 __pycache__/
 .venv/
+graphify-out/????-??-??/
+build/
+laptop/certs/
+laptop/runs/
+secrets.h
+# 87 MB mesh of the whole car; export it again from cad/car-assembly.sc or use the STEP file
+cad/car-assembly.stl

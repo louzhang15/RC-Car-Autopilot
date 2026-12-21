@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rover · Marker tracker</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#101518; color:#f1f7f6; font:16px/1.5 system-ui,sans-serif }
+main { max-width:640px; padding:5vh 5vw; margin:auto; box-sizing:content-box }
+header,section,nav { display:flex; justify-content:space-between; align-items:center; gap:12px }
+header,small { font:600 12px/1.5 monospace; letter-spacing:.08em; text-transform:uppercase; color:#a9baba }
+#mode { color:#aff577 }
+h1 { margin:14px 0 18px; font-size:clamp(28px,6vw,40px); letter-spacing:-.04em }
+canvas { width:100%; display:block; border-radius:14px; background:#202c31 }
+section { padding:18px 0; border-bottom:1px solid #364144 }
+output { display:block; font-size:24px; font-weight:600; font-variant-numeric:tabular-nums }
+section div:last-child { text-align:right }
+p { color:#bac9ca; margin:18px 0 }
+b { color:#ff80c8 }
+button { flex:1; padding:14px 4px; font:600 16px system-ui; border:0; border-radius:12px; background:#aff577; color:#101518; cursor:pointer }
+button:last-child { background:#334145; color:white }
+footer { margin-top:8px; color:#a9baba; font-size:14px }
+#photo,#save { background:none; color:#aff577; font-size:14px; padding:10px 0 }
+#save { float:right }
+@media (orientation:landscape) and (min-width:720px) {
+ main { display:grid; max-width:1100px; grid-template-columns:1.6fr 1fr; gap:24px; align-items:center }
+ h1 { font-size:26px; margin:4px 0 12px }
+ section { padding:0 0 8px }
+ p { margin:10px 0; font-size:14px }
+ footer { font-size:12px; margin:0 }
+ main { padding:2vh 4vw }
+}
+@media (orientation:landscape) and (max-height:370px) {
+ main { grid-template-columns:1.35fr 1fr; gap:16px }
+ h1 { font-size:21px; margin:0 0 6px }
+ p { font-size:13px; margin:6px 0 }
+ button { padding:10px 2px }
+}
+</style>
+<main>
+ <div>
+  <header><a href="mission.html" style="color:#aff577">Mission bench ↗</a> <span id="mode">Simulation</span></header>
+  <h1>Marker tracker</h1>
+  <canvas width="320" height="180" aria-label="Camera or simulated view with tracked marker"></canvas>
+  <video playsinline muted hidden></video>
+ </div>
+ <div>
+  <section>
+   <div><small>Steering hint</small><output id="hint">Waiting</output></div>
+   <div><small>Offset¹</small><output id="offset">—</output></div>
+  </section>
+  <p id="note" role="status">Try the camera with one <b>bright pink</b> card against a plain background. Move it left and right.</p>
+  <nav><button id="camera">Use camera</button><button id="pause">Pause</button></nav>
+  <button id="save">Save bench CSV</button>
+  <button id="photo">Check a photo</button><input hidden type="file" accept="image/*">
+  <footer>¹ From center to frame edge. Frames stay on this device. No obstacle detection or motor control.</footer>
+ </div>
+</main>
+<script>
+const get = selector => document.querySelector(selector);
+const canvas = get('canvas'), video = get('video');
+const ctx = canvas.getContext('2d', {willReadFrequently:true});
+const {width:w, height:h} = canvas;
+const camera = get('#camera'), pause = get('#pause'), note = get('#note');
+const instructions = note.innerHTML;
+let mode, epoch = 0, timer, lastFrame, lastTime, frameRequest;
+
+// Keep only the most recent 4096 samples, and never mix sources.
+const samples=new Array(4096);
+let count=0, source;
+function logSample(target) {
+  const steer=target?Math.round(1000*target.error):0;
+  samples[count%samples.length]='V1,'+(count%65536)+','+steer+','+(target?1:0)+'\n';
+  count++;
+}
+get('#save').onclick=()=>{
+  switchMode('Paused','Tracking paused for export. Choose a source to start a new log.');
+  const lines=[];
+  for(let i=Math.max(0,count-samples.length);i<count;i++) lines.push(samples[i%samples.length]);
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(new Blob(lines,{type:'text/csv'}));
+  link.download='rover-'+source.toLowerCase()+'.csv';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+};
+
+// Flood-fill isolated pink regions. Ignore speckles, reject multiple plausible cards.
+const mask=new Uint8Array(w*h), queue=new Uint32Array(w*h);
+function detect(data) {
+  for (let i=0; i<data.length; i+=4) {
+    const r=data[i], g=data[i+1], b=data[i+2];
+    mask[i/4]=r>=130 && r-g>=75 && b-g>=38 && b<=r+20;
+  }
+  let target=null,n;
+  function visit(i) {
+    if(mask[i]) { mask[i]=0; queue[n++]=i }
+  }
+  for(let start=0;start<mask.length;start++) {
+    if(!mask[start]) continue;
+    let sum=0, left=w,right=0,top=h,bottom=0;
+    n=0;
+    visit(start);
+    for(let j=0;j<n;j++) {
+      const i=queue[j],x=i%w,y=Math.floor(i/w);
+      sum+=x;
+      left=Math.min(left,x); right=Math.max(right,x);
+      top=Math.min(top,y); bottom=Math.max(bottom,y);
+      if(x>0) visit(i-1);
+      if(x<w-1) visit(i+1);
+      visit(i-w); visit(i+w);
+    }
+    const width=right-left+1, height=bottom-top+1;
+    if(n<110 || width<6 || height<6 || n<width*height*.55) continue;
+    if(target || n>w*h*.25 || !left || !top || right===w-1 || bottom===h-1) return null;
+    const error=(sum/n+.5-w/2)/(w/2);
+    target={left,top,width,height,error,hint:Math.abs(error)<.1?'Centered':error<0?'Left':'Right'};
+  }
+  return target;
+}
+
+function simulate(now) {
+  ctx.fillStyle='#455860'; ctx.fillRect(0,0,w,h);
+  ctx.fillStyle='#29393f'; ctx.fillRect(0,89,w,h);
+  ctx.strokeStyle='#60737b';
+  ctx.beginPath();
+  for (let i=-6;i<=6;i++) {
+    ctx.moveTo(160+i*23,89); ctx.lineTo(160+i*96,h);
+    ctx.moveTo(160+i*23,89); ctx.lineTo(160+i*23,0);
+  }
+  for (const y of [89,98,113,137,174]) {ctx.moveTo(0,y); ctx.lineTo(w,y)}
+  ctx.stroke();
+  const x=Math.round(160+106*Math.sin(now/1700+.7));
+  ctx.fillStyle='#16262c'; ctx.fillRect(x-24,115,54,5);
+  ctx.fillStyle='#edf2ee'; ctx.fillRect(x-23,57,46,60);
+  ctx.fillStyle='#ff178f'; ctx.fillRect(x-19,61,38,52);
+}
+
+function readout(target) {
+  get('#hint').textContent=target?target.hint:'No lock';
+  get('#offset').textContent=target?Math.round(Math.abs(target.error)*100)+'%':'—';
+}
+
+function render() {
+  const now=performance.now();
+  if (mode==='Simulation') simulate(now);
+  else if(mode==='Camera') {
+    if (video.readyState<2 || !video.videoWidth || !video.videoHeight) return;
+    if (!video.requestVideoFrameCallback && lastTime===video.currentTime) return;
+    lastFrame=now;
+    lastTime=video.currentTime;
+    const sw=Math.min(video.videoWidth,video.videoHeight*w/h), sh=sw*h/w;
+    ctx.drawImage(video,(video.videoWidth-sw)/2,(video.videoHeight-sh)/2,sw,sh,0,0,w,h);
+  }
+  const target=detect(ctx.getImageData(0,0,w,h).data);
+  logSample(target);
+  readout(target);
+  ctx.fillStyle='#ffffff88';
+  for(let y=4;y<h;y+=9) ctx.fillRect(w/2,y,1,4);
+  if(target) {
+    ctx.strokeStyle='#aff577';
+    ctx.lineWidth=2;
+    ctx.strokeRect(target.left-4,target.top-4,target.width+8,target.height+8);
+    ctx.lineWidth=1;
+  }
+}
+
+function release(stream) { stream?.getTracks().forEach(track=>track.stop()) }
+async function switchMode(next, message) {
+  const id=++epoch;
+  clearInterval(timer);
+  if(frameRequest!==undefined) video.cancelVideoFrameCallback(frameRequest);
+  frameRequest=undefined;
+  release(video.srcObject);
+  video.srcObject=null;
+  if(next==='Paused') {
+    if(mode!=='Paused') logSample(null);
+  } else {
+    count=0;
+    source=next;
+  }
+  mode=next;
+  readout(null);
+  ctx.clearRect(0,0,w,h);
+  get('#mode').textContent=mode;
+  note.innerHTML=message || instructions;
+  camera.textContent=mode==='Camera'?'Run demo':'Use camera';
+  pause.textContent=mode==='Paused'||mode==='Photo'?'Run demo':'Pause';
+  if(mode==='Paused'||mode==='Photo') return;
+  if(mode==='Camera') {
+    if(!navigator.mediaDevices?.getUserMedia)
+      return switchMode('Paused','Open this page over HTTPS or localhost in a camera-enabled browser.');
+    get('#mode').textContent='Connecting';
+    try {
+      const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+      if(id!==epoch) return release(stream);
+      const stall=()=>{
+        if(id===epoch) switchMode('Paused','Camera stalled. Restart the camera to retry.');
+      };
+      const track=stream.getVideoTracks()[0];
+      track.onended=track.onmute=stall;
+      video.srcObject=stream;
+      timer=setTimeout(stall,5000);
+      await video.play();
+      if(id!==epoch) return;
+      clearTimeout(timer);
+      get('#mode').textContent='Camera';
+      lastFrame=performance.now();
+      lastTime=-1;
+      // Prefer decoded frames. A playing video clock alone can hide a frozen camera.
+      function frame() {
+        if(id!==epoch) return;
+        const age=performance.now()-lastFrame;
+        if(age>400) return stall();
+        if(age>=75) render();
+        frameRequest=video.requestVideoFrameCallback(frame);
+      }
+      if(video.requestVideoFrameCallback) frameRequest=video.requestVideoFrameCallback(frame);
+      timer=setInterval(()=>{
+        if(id!==epoch) return;
+        if(performance.now()-lastFrame>400) return stall();
+        if(!video.requestVideoFrameCallback) render();
+      },80);
+      return;
+    } catch {
+      if(id===epoch) switchMode('Paused','Camera unavailable. Check browser permissions and try again.');
+      return;
+    }
+  }
+  render();
+  timer=setInterval(render,80);
+}
+camera.onclick=()=>switchMode(mode==='Camera'?'Simulation':'Camera');
+pause.onclick=()=>switchMode(mode==='Paused'||mode==='Photo'?'Simulation':'Paused');
+const file=get('input');
+get('#photo').onclick=()=>{
+  switchMode('Paused');
+  file.value='';
+  file.click();
+};
+file.onchange=async()=>{
+  if(!file.files.length) return;
+  switchMode('Photo','Showing the full photo. Try a single bright pink card against a plain background.');
+  const id=epoch, image=new Image();
+  image.src=URL.createObjectURL(file.files[0]);
+  try {
+    await image.decode();
+    if(id!==epoch) return;
+    const scale=Math.min(w/image.width,h/image.height);
+    const width=image.width*scale,height=image.height*scale;
+    ctx.drawImage(image,(w-width)/2,(h-height)/2,width,height);
+    render();
+  } catch {
+    if(id===epoch) switchMode('Paused','Unable to read this image. Try a JPEG.');
+  } finally { URL.revokeObjectURL(image.src) }
+};
+document.addEventListener('visibilitychange',()=>{ if(document.hidden) switchMode('Paused') });
+window.addEventListener('pagehide',()=>switchMode('Paused'));
+function rotate() {
+  if(mode==='Camera') switchMode('Paused','Orientation changed. Restart the camera after mounting the phone.');
+}
+window.addEventListener('orientationchange',rotate);
+screen.orientation?.addEventListener('change',rotate);
+switchMode('Simulation');
+</script>
+</html>

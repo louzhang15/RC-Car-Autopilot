@@ -6,3 +6,7 @@ CLAUDE.md
 
 # Never feed generated artifacts back into their own source corpus.
 graphify-out/
+
+# Bench instructions and generated CAD exports
+phone/bench.md
+cad/

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RC autopilot</title>
+<style>
+  body { margin: 0; font: 14px system-ui, sans-serif; background: #f4f4f2; color: #222; display: flex; gap: 16px; padding: 16px; }
+  canvas { background: #fff; border: 1px solid #ccc; }
+  #side { width: 340px; }
+  button { font-size: 15px; padding: 8px 12px; margin: 3px; border-radius: 6px; border: 1px solid #999; background: #fff; cursor: pointer; }
+  #stop { background: #c62828; color: #fff; border: 0; font-size: 22px; width: 100%; padding: 14px; margin: 8px 0; }
+  #cam { width: 100%; border: 1px solid #ccc; }
+  pre { white-space: pre-wrap; background: #fff; padding: 8px; border: 1px solid #ddd; }
+</style>
+</head>
+<body>
+<canvas id="map" width="900" height="600" aria-label="Room map"></canvas>
+<div id="side">
+  <button id="stop">STOP (space)</button>
+  <div>Go to: <span id="go"></span></div>
+  <div>Take a photo at, then come Home: <span id="inspect"></span></div>
+  <div>Car is at: <span id="here"></span></div>
+  <img id="cam" alt="Car camera">
+  <pre id="info">Waiting for the laptop server…</pre>
+</div>
+<script>
+const map = document.getElementById("map"), ctx = map.getContext("2d");
+let built = false;
+
+const post = async (url, body) => {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  if (!r.ok) alert(await r.text());
+};
+const stop = () => post("/stop");
+document.getElementById("stop").onclick = stop;
+addEventListener("keydown", e => { if (e.code === "Space") { e.preventDefault(); stop(); } });
+
+function buttons(places) {
+  for (const [id, url] of [["go", "/go"], ["inspect", "/inspect"], ["here", "/pose"]]) {
+    for (const p of places) {
+      const b = document.createElement("button");
+      b.textContent = p;
+      b.onclick = () => post(url, { place: p });
+      document.getElementById(id).append(b);
+    }
+  }
+}
+
+function draw(s) {
+  const [W, H] = s.room.size, k = Math.min(map.width / W, map.height / H);
+  const X = x => x * k, Y = y => map.height - y * k;
+  ctx.clearRect(0, 0, map.width, map.height);
+  ctx.strokeRect(0, map.height - H * k, W * k, H * k);
+  ctx.fillStyle = "#bbb";
+  for (const f of s.room.furniture) ctx.fillRect(X(f.min[0]), Y(f.max[1]), (f.max[0] - f.min[0]) * k, (f.max[1] - f.min[1]) * k);
+  ctx.fillStyle = "#1565c0";
+  for (const m of s.room.markers) ctx.fillRect(X(m.x) - 5, Y(m.y) - 5, 10, 10);
+  ctx.fillStyle = "#000"; ctx.font = "13px system-ui";
+  for (const [name, p] of Object.entries(s.room.places)) { ctx.fillText("+ " + name, X(p[0]) - 4, Y(p[1]) + 4); }
+  ctx.strokeStyle = "#2e7d32"; ctx.lineWidth = 3; ctx.beginPath();
+  s.path.forEach(([x, y], i) => i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y)));
+  ctx.stroke(); ctx.lineWidth = 1; ctx.strokeStyle = "#000";
+  ctx.fillStyle = "#c62828";
+  for (const p of s.people) { ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), 0.25 * k, 0, 7); ctx.fill(); ctx.fillText("person " + p.id, X(p.x) + 0.3 * k, Y(p.y)); }
+  ctx.fillStyle = "#ef6c00";
+  for (const [x, y] of s.hits) ctx.fillRect(X(x) - 3, Y(y) - 3, 6, 6);
+  const [x, y, yaw] = s.pose;
+  ctx.save(); ctx.translate(X(x), Y(y)); ctx.rotate(-yaw);
+  ctx.fillStyle = "#333"; ctx.fillRect(-0.22 * k, -0.12 * k, 0.44 * k, 0.24 * k);
+  ctx.fillStyle = "#ffeb3b"; ctx.fillRect(0.14 * k, -0.05 * k, 0.08 * k, 0.1 * k);
+  ctx.restore();
+}
+
+async function poll() {
+  try {
+    const s = await (await fetch("/state")).json();
+    if (!built) { buttons(s.places); built = true; }
+    draw(s);
+    document.getElementById("info").textContent =
+      `Status: ${s.status}${s.goal ? " → " + s.goal : ""}\n` +
+      `Driving enabled: ${s.driving_enabled}\n` +
+      `Pose: x ${s.pose[0].toFixed(2)} m, y ${s.pose[1].toFixed(2)} m, heading ${(s.pose[2] * 57.3).toFixed(0)}°, good to about ${s.position_error} m\n` +
+      `Command: steer ${s.steer}, throttle ${s.throttle}\n` +
+      `People found: ${s.people.length}\nWall-marker fixes: ${s.marker_fixes}\n` +
+      `Camera frame age: ${s.frame_age ?? "no camera"} s\n` +
+      `Car: ${s.car ? `${s.car.event}, ${Object.entries(s.car.ranges).map(([n, mm]) => `${n} ${mm}`).join(", ")} mm, ticks ${s.car.ticks}` : "no reply"}` +
+      (s.mission ? `\nMission: ${s.mission.step}, ${s.mission.outcome}` : "");
+    if (s.frame_age !== null) document.getElementById("cam").src = "/frame.jpg?t=" + Date.now();
+  } catch (e) {
+    document.getElementById("info").textContent = "Lost contact with the laptop server";
+  }
+  setTimeout(poll, 250);
+}
+poll();
+</script>
+</body>
+</html>

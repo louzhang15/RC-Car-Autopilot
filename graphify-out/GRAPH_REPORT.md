@@ -1,97 +1,128 @@
-# Graph Report - Autopilot- RC Car  (2026-11-23)
+# Graph Report - Autopilot- RC Car  (2026-12-21)
 
 ## Corpus Check
-- Corpus is ~2,024 words - fits in a single context window. You may not need a graph.
+- 18 files · ~17,605 words
+- Verdict: corpus is large enough that graph structure adds value.
+- Unclassified: 4 file(s) not represented in the graph (top: (none) 2, .ino 2)
 
 ## Summary
-- 49 nodes · 91 edges · 9 communities (6 shown, 3 thin omitted)
-- Extraction: 99% EXTRACTED · 1% INFERRED · 0% AMBIGUOUS · INFERRED: 1 edges (avg confidence: 0.85)
-- Token cost: unavailable; host sub-agent tool does not expose actual usage (zero placeholders are not measured cost).
+- 393 nodes · 745 edges · 16 communities (10 shown, 6 thin omitted)
+- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 44 edges (avg confidence: 0.86)
+- Token cost: 0 input · 0 output
+
+## Graph Freshness
+- Built from commit: `0d444f26`
+- Run `git rev-parse HEAD` and compare to check if the graph is stale.
+- Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
-- Mission scope and destinations
-- Mission execution and evidence
-- Navigation and actuator control
-- Stopping and acceptance tests
-- Chassis and printable mounts
-- Localization and odometry
-- Open hardware and initialization decisions
-- Turning clearance and feasible planning
-- Preflight and latched stops
+- test_laptop.py
+- Proposed implementation plan
+- PhoneTests
+- mission.js
+- server.py
+- Receiver
+- Pilot
+- Grid
+- plan
+- run
+- CarLink
+- Mission
+- Follower
+- wrap
 
 ## God Nodes (most connected - your core abstractions)
-1. `Proposed implementation plan` - 13 edges
-2. `Mission Runner (planned)` - 11 edges
-3. `Product requirements v0.2` - 10 edges
-4. `Planned mapping and localization` - 8 edges
-5. `Chassis and hardware feasibility gate` - 8 edges
-6. `Six staged delivery milestones` - 7 edges
-7. `ROS 2 Nav2 planning and following` - 6 edges
-8. `Planned stop supervisor` - 6 edges
-9. `Planned durable local report store` - 6 edges
-10. `Planned vehicle adapter and controller` - 5 edges
+1. `Pilot` - 23 edges
+2. `Receiver` - 21 edges
+3. `App` - 18 edges
+4. `Event` - 16 edges
+5. `PhoneTests` - 15 edges
+6. `CarLink` - 14 edges
+7. `run()` - 14 edges
+8. `Grid` - 13 edges
+9. `Proposed implementation plan` - 13 edges
+10. `Mission` - 11 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Mission-Based Autonomous RC Car` --references--> `Proposed implementation plan`  [EXTRACTED]
-  README.md → docs/implementation-plan.md
-- `Mission-Based Autonomous RC Car` --references--> `Product requirements v0.2`  [EXTRACTED]
-  README.md → docs/product-requirements.md
-- `Planned vehicle adapter and controller` --shares_data_with--> `Retained chassis, steering servo, motor and ESC`  [EXTRACTED]
-  docs/implementation-plan.md → docs/product-requirements.md
-- `Acceptance evidence and fault checks` --conceptually_related_to--> `Clear path: at least 8 of 10 trials, two starts`  [EXTRACTED]
-  docs/implementation-plan.md → docs/product-requirements.md
-- `Proposed implementation plan` --references--> `Product requirements v0.2`  [EXTRACTED]
-  docs/implementation-plan.md → docs/product-requirements.md
+- `test_filter_reports_a_lost_position()` --uses--> `Pilot`  [INFERRED]
+  tests/test_laptop.py → laptop/pilot.py
+- `test_late_camera_picture_is_read_against_the_pose_it_was_taken_from()` --uses--> `Pilot`  [INFERRED]
+  tests/test_laptop.py → laptop/pilot.py
+- `test_mission_never_resumes_after_a_stop()` --uses--> `Pilot`  [INFERRED]
+  tests/test_laptop.py → laptop/pilot.py
+- `test_mission_saves_photo_and_report()` --uses--> `Pilot`  [INFERRED]
+  tests/test_laptop.py → laptop/pilot.py
+- `test_mission_saves_photo_and_report()` --calls--> `Mission`  [INFERRED]
+  tests/test_laptop.py → laptop/mission.py
+
+## Import Cycles
+- None detected.
 
 ## Hyperedges (group relationships)
 - **Inspection mission: destination, verified photo, return** — docs_implementation_plan_runner, docs_product_requirements_point, docs_implementation_plan_arrival, docs_implementation_plan_photo, docs_product_requirements_home [EXTRACTED 1.00]
 - **Layered stopping and explicit restart** — docs_product_requirements_r04, docs_implementation_plan_supervisor, docs_implementation_plan_watchdog, docs_implementation_plan_latch, docs_implementation_plan_preflight [EXTRACTED 1.00]
 
-## Communities (9 total, 3 thin omitted)
+## Communities (16 total, 6 thin omitted)
 
-### Community 0 - "Mission scope and destinations"
+### Community 0 - "test_laptop.py"
+Cohesion: 0.06
+Nodes (29): advance(), arc(), load_room(), shift(), draw(), locate_marker(), marker_corners_world(), people_on_floor() (+21 more)
+
+### Community 1 - "Proposed implementation plan"
+Cohesion: 0.08
+Nodes (49): Acceptance evidence and fault checks, Arrival: navigation success, fresh pose and standstill, Planned inspection camera, Candidate Nav2 Collision Monitor, Hardware, initialization and operating decisions open, Measured footprint and minimum turning radius, Chassis and hardware feasibility gate, Initial-pose workflow remains undecided (+41 more)
+
+### Community 3 - "mission.js"
 Cohesion: 0.24
-Nodes (12): Saved occupancy map and versioned destination poses, Clear path: at least 8 of 10 trials, two starts, Later rooms, rerouting and new mission actions, Home destination, Inspection mission: go, photograph, return, Inspection Point destination, R02: Named destinations, R03: Mission execution (+4 more)
+Nodes (17): buttons(), canvas, ctx, el(), enter(), fault(), finish(), frame() (+9 more)
 
-### Community 1 - "Mission execution and evidence"
-Cohesion: 0.43
-Nodes (8): Arrival: navigation success, fresh pose and standstill, Planned inspection camera, Planned local operator interface, Required and proposed mission outcomes, Timestamped photo after verified inspection arrival, Restart interruption and ignored late callbacks, Planned durable local report store, Mission Runner (planned)
+### Community 4 - "server.py"
+Cohesion: 0.14
+Nodes (5): ensure_cert(), lan_ip(), main(), start(), make_app()
 
-### Community 2 - "Navigation and actuator control"
-Cohesion: 0.50
-Nodes (8): Candidate Nav2 Collision Monitor, Six staged delivery milestones, ROS 2 Nav2 planning and following, Planned navigation adapter, Proposed implementation plan, Planned stop supervisor, Planned vehicle adapter and controller, Actuator-side command timeout
+### Community 5 - "Receiver"
+Cohesion: 0.08
+Nodes (22): Receiver, cr_, discard_, Event, Armed, Hint, Invalid, Locked (+14 more)
 
-### Community 3 - "Stopping and acceptance tests"
-Cohesion: 0.40
-Nodes (6): Acceptance evidence and fault checks, Operating limits and tolerances not validated, Blocked path: stop without contact every trial, Manual stop and localization-loss test, R04: Safe stop without automatic resume, R05: Local reporting
+### Community 6 - "Pilot"
+Cohesion: 0.06
+Nodes (6): Tracks, Pilot, App, detect_markers(), PersonDetector, test_filter_reports_a_lost_position()
 
-### Community 4 - "Chassis and printable mounts"
-Cohesion: 0.50
-Nodes (5): Chassis and hardware feasibility gate, Compute, regulated power and payload budget, Bambu A1 removable printed mounts, R01: Ready-to-run retrofit, Retained chassis, steering servo, motor and ESC
+### Community 8 - "plan"
+Cohesion: 0.36
+Nodes (6): distance(), headingError(), inside(), plan(), room, turn()
 
-### Community 5 - "Localization and odometry"
-Cohesion: 0.50
-Nodes (4): Planned mapping and localization, Measured wheel odometry / encoders, Range observations and sensor coverage, map → odom → base_link transforms
+### Community 9 - "run"
+Cohesion: 0.11
+Nodes (7): visible(), seen_through(), Decoder, run(), World, car_to_world(), world_to_car()
+
+### Community 10 - "CarLink"
+Cohesion: 0.18
+Nodes (3): CarLink, command_line(), parse_telemetry()
+
+### Community 13 - "wrap"
+Cohesion: 0.13
+Nodes (5): Filter, plan(), key(), wrap(), move()
 
 ## Knowledge Gaps
-- **5 isolated node(s):** `Planning only: no executable control software`, `Supervised single-level first release`, `Later rooms, rerouting and new mission actions`, `Compute, regulated power and payload budget`, `map → odom → base_link transforms`
-  These have ≤1 connection - possible missing edges. (Counts symbols only; 5 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **3 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **22 isolated node(s):** `cr_`, `discard_`, `Armed`, `Hint`, `Invalid` (+17 more)
+  These have ≤1 connection - possible missing edges. (Counts symbols only; 137 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **6 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Proposed implementation plan` connect `Navigation and actuator control` to `Mission scope and destinations`, `Mission execution and evidence`, `Localization and odometry`, `Open hardware and initialization decisions`?**
-  _High betweenness centrality (0.342) - this node is a cross-community bridge._
-- **What connects `Planning only: no executable control software`, `Supervised single-level first release`, `Later rooms, rerouting and new mission actions` to the rest of the system?**
-  _5 weakly-connected nodes found - possible missing edges._
-- **Why does `Product requirements v0.2` connect `Mission scope and destinations` to `Navigation and actuator control`, `Stopping and acceptance tests`, `Chassis and printable mounts`?**
-  _High betweenness centrality (0.270) - this node is a cross-community bridge._
-- **Why does `Six staged delivery milestones` connect `Navigation and actuator control` to `Mission execution and evidence`, `Stopping and acceptance tests`, `Chassis and printable mounts`, `Localization and odometry`?**
-  _High betweenness centrality (0.168) - this node is a cross-community bridge._
-
-## Snapshot scope
-
-This graph describes requirements and proposed components, not implemented software. Only README.md and the two project documents were extracted. Local chat logs and credentials were not indexed. Graphify version: 0.9.110.
-
-The graphify-out/ viewer, report, and JSON are intended to be shared in Git; machine-local caches and intermediate state are ignored.
+- **Why does `Pilot` connect `Pilot` to `test_laptop.py`, `server.py`, `run`, `Mission`, `wrap`?**
+  _High betweenness centrality (0.063) - this node is a cross-community bridge._
+- **Are the 5 inferred relationships involving `Pilot` (e.g. with `App` and `test_filter_reports_a_lost_position()`) actually correct?**
+  _`Pilot` has 5 INFERRED edges - model-reasoned connections that need verification._
+- **What connects `cr_`, `discard_`, `Armed` to the rest of the system?**
+  _22 weakly-connected nodes found - possible missing edges._
+- **Should `test_laptop.py` be split into smaller, more focused modules?**
+  _Cohesion score 0.0648018648018648 - nodes in this community are weakly interconnected._
+- **Why does `Grid` connect `Grid` to `test_laptop.py`, `Pilot`?**
+  _High betweenness centrality (0.053) - this node is a cross-community bridge._
+- **Should `Proposed implementation plan` be split into smaller, more focused modules?**
+  _Cohesion score 0.07738095238095238 - nodes in this community are weakly interconnected._
+- **Why does `App` connect `Pilot` to `server.py`?**
+  _High betweenness centrality (0.049) - this node is a cross-community bridge._

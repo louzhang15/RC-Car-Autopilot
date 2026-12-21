@@ -1,0 +1,47 @@
+{
+  "_note": "Metres, origin at the room's bottom-left corner, yaw in degrees counter-clockwise from +x. Measure your room and edit.",
+  "size": [6.0, 4.0],
+  "resolution": 0.05,
+  "furniture": [
+    {"name": "sofa", "min": [0.0, 3.1], "max": [2.2, 4.0]},
+    {"name": "table", "min": [2.6, 1.5], "max": [3.4, 2.3]},
+    {"name": "shelf", "min": [5.6, 0.0], "max": [6.0, 1.2]}
+  ],
+  "markers": [
+    {"id": 0, "x": 3.0, "y": 0.0, "z": 0.25, "yaw": 90},
+    {"id": 1, "x": 6.0, "y": 2.5, "z": 0.25, "yaw": 180},
+    {"id": 2, "x": 3.0, "y": 4.0, "z": 0.25, "yaw": -90},
+    {"id": 3, "x": 0.0, "y": 1.5, "z": 0.25, "yaw": 0}
+  ],
+  "marker_size": 0.15,
+  "places": {
+    "Home": [0.6, 0.6, 0],
+    "A": [0.6, 0.6, 0],
+    "B": [5.2, 3.3, 90],
+    "Inspection Point": [4.6, 1.0, 0]
+  },
+  "car": {
+    "wheelbase": 0.313,
+    "min_turn_radius": 0.75,
+    "body_offset": 0.115,
+    "body_radius": 0.175,
+    "clearance": 0.12,
+    "ticks_per_metre": 36.0,
+    "cruise_throttle": 500,
+    "allow_reverse": true,
+    "gyro_sign": 1,
+    "range_sensors": {
+      "front": {"x": 0.237, "y": 0.0, "yaw": 0, "stop": 0.3},
+      "rear": {"x": -0.237, "y": 0.0, "yaw": 180, "stop": 0.3},
+      "left": {"x": 0.229, "y": 0.014, "yaw": 50, "stop": 0.15},
+      "right": {"x": 0.229, "y": -0.014, "yaw": -50, "stop": 0.15}
+    },
+    "max_speed": 1.0
+  },
+  "camera": {
+    "forward_offset": 0.064,
+    "height": 0.266,
+    "pitch_deg": 0,
+    "hfov_deg": 55
+  }
+}

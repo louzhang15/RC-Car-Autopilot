@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Rover • Mission bench</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10191c;color:#edf5ee;font:16px/1.4 system-ui,sans-serif}
+main{width:min(100% - 36px,1020px);margin:auto;padding:24px 0 48px}
+header,section,.row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{padding-bottom:18px;border-bottom:1px solid #354549;font-weight:600}
+a{color:#b5ec85}header a{text-decoration:none}small,summary,p{color:#aec0bd}h1{font-size:clamp(25px,4vw,38px);letter-spacing:-.04em;margin:20px 0 3px}
+p{margin:0 0 18px;font-size:14px}article{display:grid;grid-template-columns:1.6fr 1fr;gap:22px}
+canvas{width:100%;display:block;border-radius:16px;background:#203236}
+aside{display:grid;gap:12px;align-content:start}output{font-weight:650;font-size:21px;color:#b5ec85}
+button,select{font:inherit;font-weight:600;border:1px solid #465b60;border-radius:10px;color:inherit;background:#213135;padding:12px 10px;width:100%;cursor:pointer}
+button:disabled,select:disabled{opacity:.48;cursor:default}#start{background:#b5ec85;color:#13201a}#stop{background:#702e2c;color:white}
+label,summary{font-size:14px}select{margin-top:5px}summary{cursor:pointer;padding:14px 0}
+section{padding:14px 0;border-bottom:1px solid #354549;flex-wrap:wrap}
+section a{font-size:14px}#history{margin-top:16px}#error{color:#ffb1a0}#metrics{margin:8px 0;font-variant-numeric:tabular-nums}
+@media(max-width:720px){article{grid-template-columns:1fr;gap:8px}main{padding-top:14px}header{padding-bottom:10px}h1{margin-top:10px}aside{gap:8px}button{font-size:15px}}
+</style>
+<main>
+<header>Rover / Mission bench <a href="index.html">Vision tracker ↗</a></header>
+<h1>Inspect and return</h1>
+<p>Simulation only · 6 × 4 m room · The snapshot shows the simulated map. No vehicle is connected.</p>
+<article>
+<div><canvas width="900" height="600" aria-label="Room map with planned route and vehicle position"></canvas>
+<p id="metrics"></p></div>
+<aside>
+<output id="phase" aria-live="polite">Ready</output>
+<label>Starting position<select id="origin"><option>Home</option><option>North side</option><option>South side</option></select></label>
+<div class="row"><button id="start">Start run</button><button id="stop" disabled>Cancel</button></div>
+<small>Test a stop during a run</small>
+<div class="row"><button id="block" disabled>Block path</button><button id="lose" disabled>Lose pose</button></div>
+<small>Each stop ends the run. Starting again resets the simulator to the selected position.</small>
+<div id="error" role="alert"></div>
+</aside>
+</article>
+<details open><summary>Local reports · last 10 runs</summary><div id="history"></div></details>
+</main>
+<script src="planner.js"></script>
+<script src="mission.js"></script>
+</html>
