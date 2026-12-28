@@ -64,7 +64,7 @@ Glue the 4 magnets around the rear driveshaft (spaced evenly) and mount the hall
 
 ![Top view](../cad/car-assembly-top.png)
 
-`cad/car-assembly.sc` (SolidCraft) and `cad/car-assembly.step` hold the whole car: 155 parts, 473 x 248 x 301 mm. The wheelbase (313 mm), wheels (118 x 47 mm) and width follow the Ascent LCG's published size. **The stock chassis, axles, links, shocks, body posts and bumper tubes are drawn from photos and those few dimensions, so their exact positions are guesses until the real car is measured.**
+`cad/car-assembly.step` holds the whole car: 155 parts, 474 x 248 x 299 mm. The deck and roll cage are edited in the [3D Builds model](https://claude.ai/artifact/24GhLFCSWE7193u6BpEoeK). `cad/car-assembly.sc` (SolidCraft) still has the first deck and cage, so do not print those two from it. The wheelbase (313 mm), wheels (118 x 47 mm) and width follow the Ascent LCG's published size. **The stock chassis, axles, links, shocks, body posts and bumper tubes are drawn from photos and those few dimensions, so their exact positions are guesses until the real car is measured.**
 
 | Print file | What it is | How it attaches |
 |---|---|---|
@@ -73,8 +73,8 @@ Glue the 4 magnets around the rear driveshaft (spaced evenly) and mount the hall
 | `print-RearSensorMount.stl` | The same clamp for the rear sensor only | The same, on the rear bumper tube |
 | `print-CameraMast.stl` | ESP32-CAM mast, lens 266 mm up and level | 4 M3 screws and nuts; the board slides into the grooves from the top |
 | `print-ESP32Case.stl`, `print-ESP32CaseLid.stl` | Box for the ESP32 DevKitC, pins up | 2 M3 screws and nuts through the floor |
-| `print-Deck.stl` | 250 x 120 x 4 mm plate | 24 mm slots over the 4 body posts, body clips on top |
-| `print-RollCage.stl` | One piece, 246 x 118 x 171 mm | 6 M3 screws from under the deck into the feet. Print it roof down with supports under the side bars |
+| `print-Deck.stl` | 250 x 120 x 4 mm plate | 24 mm slots over the 4 body posts, body clips on top. The battery strap (up to 12 mm wide) goes through the 14 x 5 mm slots beside the battery |
+| `print-RollCage.stl` | One piece, 246 x 118 x 169 mm, about 175 g of PLA with 4 walls and 40% infill | 6 M3 screws from under the deck into the feet. The file is already roof down; add supports under the two side bars |
 
 All of them fit a 256 mm bed (Bambu A1). Print in the order of the table and stop to check the fit after each one. **Measure these on the car before printing the deck and the clamps:**
 
@@ -138,6 +138,7 @@ Disable laptop sleep while driving. Laptop, ESP32-CAM and car ESP32 must be on t
 - `controller/tests/receiver.cpp`: the ESP32 command decoder, including V2 throttle frames, replay protection and the 250 ms timeout.
 - `tests/test_laptop.py`: 23 checks. They cover the command format, camera geometry, marker detection in a rendered image, the turning motion, the planner, late pictures, a lost position, the photo mission and its report, recovery after the laptop restarts or the car powers on late, and a server run against a fake camera and a fake car.
 - Simulated drives in the same file: 12 round trips to B and Home past 3 people, 6 runs where someone steps in 45 cm ahead of the moving car, a goal that is walled off, and the whole Inspection Point, B, Home route in 25 rooms with 3 people at random unknown spots. A larger run of 300 random rooms had no contact; the car arrived on 96% of the trips that had a way through and stopped safely on the rest. Without the corner sensors, 7 of 60 such rooms ended with the car touching a person. The simulated car has the real outline, turns 10% wider than configured, gets pictures 250 ms late and commands 150 ms late, and starts 18 cm from where it thinks it is.
-- CAD: an exact distance check shows all 155 parts connected, no printed part overlapping another part, and the front tires clear at 30 degrees of steering.
+- CAD: no printed part overlaps another part, and the front tires clear at 30 degrees of steering with the wheel pushed up 15 mm. At 20 mm the tire touches the deck.
+- Roll cage: three simulated rollovers onto a roof corner with 150 N (a 3 kg car at 5 g), feet held rigid, PLA. The lowest safety factor is an estimated 2.2 for a typical print. A poorly bonded print would break at about 0.87 of that load, so this is an estimate until a printed cage is tested.
 
 The simulator assumes a person is detected when 0.8 m or more of them is in the picture. How well YOLO does that on real camera pictures has not been tested. Nothing here has run on a real car.

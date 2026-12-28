@@ -13,7 +13,7 @@ The laptop is the computer. An ESP32-CAM on the car sends camera frames to it ov
 - [laptop/mission.py](laptop/mission.py): the inspection mission: drive there, save a photo, drive Home, write a report.
 - [laptop/pilot.py](laptop/pilot.py), [nav.py](laptop/nav.py), [vision.py](laptop/vision.py): localization (encoder, car gyro, ArUco wall markers), person detection and placement, car-shaped path planning and path following.
 - [controller/controller.ino](controller/controller.ino): Wi-Fi UDP commands to servo and ESC pulses, range-sensor stop (front, rear and both front corners), wheel encoder, 250 ms failsafe.
-- [cad/car-assembly.step](cad/car-assembly.step), built in SolidCraft with the printable parts beside it. The stock car is drawn from published sizes, so measure before printing.
+- [cad/car-assembly.step](cad/car-assembly.step), with the printable parts beside it. The stock car is drawn from published sizes, so measure before printing.
 - Checks without hardware: `.venv/Scripts/python -m pytest tests/test_laptop.py` and `.venv/Scripts/python laptop/sim.py --receiver build/receiver-test.exe`.
 
 No part of this has run on a real car yet.
