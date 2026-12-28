@@ -27,7 +27,7 @@ def load_room(path=ROOM):
         place[2] = math.radians(place[2])
     for m in room["markers"]:
         m["yaw"] = math.radians(m["yaw"])
-    for sensor in room["car"]["range_sensors"].values():
+    for sensor in [*room["car"]["range_sensors"].values(), *(room[k] for k in ("lidar", "iphone") if k in room)]:
         sensor["yaw"] = math.radians(sensor["yaw"])
     return room
 
@@ -54,9 +54,9 @@ class Grid:
     def cell(self, x, y):
         return (min(self.w - 1, max(0, int(x / self.res))), min(self.h - 1, max(0, int(y / self.res))))
 
-    def set_obstacles(self, circles):
-        """circles: [(x, y, radius)] seen this cycle (people, range-sensor hits)."""
-        raw = self.static.copy()
+    def set_obstacles(self, circles, cells=None):
+        """circles: [(x, y, radius)] seen this cycle (people, range-sensor hits); cells: grid mask of LiDAR hits."""
+        raw = self.static.copy() if cells is None else self.static | cells.astype(np.uint8)
         for x, y, rad in circles:
             cv2.circle(raw, self.cell(x, y), max(1, round(rad / self.res)), 1, -1)
         self.blocked = cv2.dilate(raw, self.kernel).astype(bool)  # planning: body plus clearance
@@ -88,12 +88,15 @@ class Grid:
         cx, cy = self.cell(x, y)
         return not self.blocked[cy, cx]
 
-    def distance_to(self, goal):
-        """8-connected cost-to-goal over free cells; the planner's heuristic."""
+    def distance_to(self, goal, tol=0.0):
+        """8-connected cost-to-goal over free cells; the planner's heuristic. Within tol metres counts as there."""
         dist = np.full((self.h, self.w), np.inf)
         gx, gy = self.cell(*goal)
-        dist[gy, gx] = 0
-        queue = [(0.0, gx, gy)]
+        y, x = np.mgrid[:self.h, :self.w]
+        near = (np.hypot((x + 0.5) * self.res - goal[0], (y + 0.5) * self.res - goal[1]) < tol) & ~self.blocked
+        near[gy, gx] = True
+        dist[near] = 0
+        queue = [(0.0, x, y) for y, x in np.argwhere(near).tolist()]
         steps = [(dx, dy, math.hypot(dx, dy) * self.res) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy]
         while queue:
             d, x, y = heapq.heappop(queue)
@@ -128,15 +131,20 @@ def arc(pose, curvature, length, steps, rear=0.0):
 
 
 def plan(grid, start, goal, k_max, allow_reverse=True, step=0.2, headings=24, goal_tol=0.15,
-         max_nodes=8000, escape=0.8, shut=()):
+         max_nodes=4000, escape=0.8, shut=()):
     """Hybrid A*: arcs at -k_max, 0, +k_max, forward and (costlier) reverse.
 
     Within `escape` metres of the start the car may be inside the planning margin, as long as the
     body itself stays clear, or gets no closer than it already is. That lets it leave a tight spot.
     `shut` holds directions (1, -1) the car may not start with, because a range sensor blocks them.
     Returns [(x, y, yaw, direction)] from start to goal, or None. Goal heading is ignored.
+    max_nodes keeps a failed search under half a second: the server neither steers nor listens meanwhile.
     """
-    h = grid.distance_to(goal[:2])
+    h = grid.distance_to(goal[:2], goal_tol)
+    y, x = np.mgrid[:grid.h, :grid.w]
+    around = np.hypot((x + 0.5) * grid.res - start[0], (y + 0.5) * grid.res - start[1]) < escape
+    if not np.isfinite(h[around]).any():
+        return None  # not even a point could get there
 
     def heuristic(p):
         cx, cy = grid.cell(p[0], p[1])

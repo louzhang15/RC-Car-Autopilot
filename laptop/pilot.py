@@ -1,15 +1,17 @@
 """The decision loop shared by the real car and the simulator.
 
-Inputs: wheel distance and yaw change, ESP32-CAM detections, the range sensors.
+Inputs: wheel distance and yaw change, ESP32-CAM detections, the range sensors, LiDAR scans.
 Output: (steer, throttle) in -1000..1000 every step, sent to the ESP32 at 20 Hz.
 """
 import math
 from collections import deque
 
+import cv2
+import numpy as np
+
 import nav
 import vision
 
-NEAREST_SEEN = 1.5  # metres: closer than this too little of a standing person is in frame to detect
 
 
 class Pilot:
@@ -31,6 +33,7 @@ class Pilot:
         self.pose = tuple(pose)
         self.tracks = nav.Tracks()
         self.hits = []  # range-sensor obstacles: (x, y, time)
+        self.seen = np.full((self.grid.h, self.grid.w), -np.inf)  # when LiDAR last hit something in each map cell
         self.shut = ()  # directions (1, -1) a range sensor blocks right now
         self.trail = deque(maxlen=40)  # (time, pose) for the last 2 s
         self.filter = nav.Filter()
@@ -60,7 +63,7 @@ class Pilot:
         while now - self.moves[0][0] > 0.5:
             self.moves.popleft()
         if sum(m for _, m in self.moves) / 0.5 > self.car["max_speed"]:
-            self.stop("stopped: too fast, lower ESC_MAX_FWD_US")
+            self.stop("stopped: too fast, lower MOTOR_MAX_PERCENT or ESC_MAX_FWD_US")
 
     def on_camera(self, cam, boxes, markers, shot):
         """boxes: person pixel boxes; markers: {id: 4x2 pixel corners}; shot: when the frame was taken.
@@ -84,7 +87,7 @@ class Pilot:
         def visible(x, y):  # well inside the frame (the pose may be a few degrees off), on the floor, at a distance where a person would be detected
             px = cam.pixel((*vision.world_to_car(then, (x, y)), 0.0))
             return (bool(px) and 80 <= px[0] < cam.w - 80 and px[1] < cam.h - 20
-                    and NEAREST_SEEN < math.hypot(x - then[0], y - then[1]) < 4.0)
+                    and self.room["camera"]["nearest_person"] < math.hypot(x - then[0], y - then[1]) < 4.0)
 
         self.tracks.update(vision.people_on_floor(cam, then, boxes), shot, visible)
 
@@ -125,6 +128,46 @@ class Pilot:
                     self.hits.append((x, y, now))
         self.shut = tuple(shut)
 
+    def on_scan(self, angles, ranges, shot, free=None):
+        """One LiDAR scan from any source (see lidar.py), taken at time `shot`.
+
+        angles: radians, counter-clockwise from the sensor's forward, in order around the scan (either way round).
+        ranges: metres; inf where nothing came back, 0 where the reading is not valid.
+        free: metres that are surely empty along each ray; without it, everything up to the range.
+        Cells the beams pass through are emptied, so something that moved away leaves the map at once.
+        """
+        cfg, res = self.room["lidar"], self.grid.res
+        then = min(self.trail, key=lambda e: abs(e[0] - shot))[1] if self.trail else self.pose
+        eye = vision.car_to_world(then, (cfg["x"], cfg["y"]))
+        a = then[2] + cfg["yaw"] + np.asarray(angles, float)
+        r = np.asarray(ranges, float)
+        # A mast or cable on the car itself is no obstacle: as one, it would sit inside the body for ever.
+        px, py = (np.minimum(r, 99) * f(cfg["yaw"] + np.asarray(angles, float)) for f in (np.cos, np.sin))
+        own = (r > 0) & (np.abs(px + cfg["x"]) < self.car["length"] / 2 + 0.02) & (np.abs(py + cfg["y"]) < self.car["width"] / 2 + 0.02)
+        r = np.where(own, 0.0, r)
+        empty = r if free is None else np.where(own, 0.0, free)
+
+        def cells(d):
+            return np.stack([(eye[0] + d * np.cos(a)) / res, (eye[1] + d * np.sin(a)) / res], 1).astype(np.int32)
+        reach = np.minimum(empty, cfg["max_range"])
+        clear = np.zeros(self.seen.shape, np.uint8)
+        # Stop one and a half cells short so a beam never erases the thing it has just hit. A lost Wi-Fi packet
+        # leaves a hole in the scan: go back to the sensor there, or the hole would count as free space.
+        start = cells(np.zeros(1))[:1]
+        ends = np.insert(cells(np.maximum(reach - 1.5 * res, 0.0)), np.flatnonzero(np.abs(np.diff(a)) > 0.1) + 1, start, 0)
+        cv2.fillPoly(clear, [np.vstack([start, ends])], 1)
+        if cfg.get("blind"):  # nearer than this the floor is below the picture, so a low box there is not seen
+            cv2.circle(clear, tuple(map(int, start[0])), math.ceil(cfg["blind"] / res), 0, -1)
+        self.seen[clear.astype(bool)] = -np.inf
+        near = (r > 0.05) & (r < cfg["max_range"])
+        cx, cy = cells(np.where(near, r, 0.0))[near].T
+        inside = (cx >= 0) & (cx < self.grid.w) & (cy >= 0) & (cy < self.grid.h)
+        cx, cy = cx[inside], cy[inside]
+        # A wall, sofa or person already on the map explains the rest. Paths keep `clearance` from those, so
+        # anything that sticks out further has to be added.
+        new = self.known.dist[cy, cx] > self.car["clearance"]
+        self.seen[cy[new], cx[new]] = shot
+
     def people(self):
         return [t for t in self.tracks.items if t["hits"] >= 2]
 
@@ -134,7 +177,7 @@ class Pilot:
         # Every sighting blocks space at once; people() (two or more sightings) is what gets reported.
         people = [(t["x"], t["y"], 0.25) for t in self.tracks.items]
         self.known.set_obstacles(people)
-        self.grid.set_obstacles(people + [(x, y, 0.1) for x, y, _ in self.hits])
+        self.grid.set_obstacles(people + [(x, y, 0.1) for x, y, _ in self.hits], now - self.seen < 30.0)
         if self.goal is None:
             self.steer = self.throttle = 0
             return 0, 0
@@ -194,11 +237,13 @@ class Pilot:
         return all(self.grid.body_clearance(p) >= need for p in nav.arc(self.pose, k, d, 5, self.grid.rear))
 
     def state(self):
+        oldest = self.trail[-1][0] - 30.0 if self.trail else -np.inf  # the planner drops hits at the same age
         return {
             "status": self.status, "goal": self.goal_name, "pose": self.pose,
             "steer": self.steer, "throttle": self.throttle, "marker_fixes": self.fixes,
             "position_error": round(2 * math.sqrt(max(self.filter.P[0, 0], self.filter.P[1, 1])), 2),
             "people": [{"id": t["id"], "x": t["x"], "y": t["y"]} for t in self.people()],
             "path": [p[:2] for p in self.follower.remaining()] if self.follower else [],
-            "hits": [h[:2] for h in self.hits],
+            "hits": [h[:2] for h in self.hits] + [((x + 0.5) * self.grid.res, (y + 0.5) * self.grid.res)
+                                                  for y, x in np.argwhere(self.seen > oldest).tolist()],
         }

@@ -6,10 +6,13 @@ With --receiver, every command line goes through the compiled ESP32 line decoder
 (controller/Receiver.h) and the car obeys what the decoder outputs.
 """
 import argparse
+import asyncio
+import copy
 import math
 import random
 import subprocess
 import sys
+import time
 from collections import deque
 from pathlib import Path
 
@@ -45,6 +48,7 @@ class Decoder:
 class World:
     def __init__(self, room, people, seed=0, start=None):
         self.room, self.rng = room, random.Random(seed)
+        self.noise = np.random.default_rng(seed)
         self.grid = nav.Grid(room)  # walls and furniture only
         self.people = people
         self.pose = tuple(start if start is not None else room["places"]["Home"])
@@ -55,8 +59,9 @@ class World:
         self.queue = deque([(0, 0)] * 3)  # 150 ms of Wi-Fi + servo latency
         self.shots = deque()  # camera results still on their way to the pilot
         b = np.linspace(-1, 1, 9)
-        # Outline of the real 473 x 248 mm car, corners included.
-        self.outline = [(0.2365 * u, s * 0.124) for u in b for s in (-1, 1)] + [(s * 0.2365, 0.124 * u) for u in b for s in (-1, 1)]
+        # Outline of the real car, corners included.
+        hl, hw = room["car"]["length"] / 2, room["car"]["width"] / 2
+        self.outline = [(hl * u, s * hw) for u in b for s in (-1, 1)] + [(s * hl, hw * u) for u in b for s in (-1, 1)]
         self.trace, self.collided = [], False
 
     def apply(self, steer, gas):
@@ -119,16 +124,46 @@ class World:
                               if self.touches(eye[0] + i / 100 * math.cos(a), eye[1] + i / 100 * math.sin(a))), -1)
         return out
 
+    def cutoff(self, gas, ranges):
+        """The ESP32 firmware's own stop: no driving toward a range sensor that reads too near."""
+        near = any(gas * sensor["x"] > 0 and 0 <= ranges[name] < 1000 * sensor["stop"]
+                   for name, sensor in self.room["car"]["range_sensors"].items())
+        return 0 if near else gas
+
+    def scan(self):
+        """What the LiDAR in room["lidar"] returns: (angles, ranges), 1 cm range noise, inf where nothing is in reach."""
+        cfg, s = self.room["lidar"], 100
+        w, h = (round(v * s) for v in self.room["size"])
+        solid = np.zeros((h, w), bool).view(np.uint8)
+        for f in self.room["furniture"]:
+            cv2.rectangle(solid, tuple(int(v * s) for v in f["min"]), tuple(int(v * s) for v in f["max"]), 1, -1)
+        for px, py in self.people:
+            cv2.circle(solid, (int(px * s), int(py * s)), 20, 1, -1)
+        half = math.radians(cfg["fov_deg"]) / 2
+        angles = np.linspace(-half, half, cfg["rays"], endpoint=cfg["fov_deg"] < 360)
+        eye = vision.car_to_world(self.pose, (cfg["x"], cfg["y"]))
+        a = self.pose[2] + cfg["yaw"] + angles
+        d = np.arange(0.02, cfg["max_range"], 0.02)
+        ix = ((eye[0] + np.outer(np.cos(a), d)) * s).astype(int)
+        iy = ((eye[1] + np.outer(np.sin(a), d)) * s).astype(int)
+        hit = (ix < 0) | (ix >= w) | (iy < 0) | (iy >= h) | solid[iy.clip(0, h - 1), ix.clip(0, w - 1)].astype(bool)
+        ranges = np.where(hit.any(1), d[hit.argmax(1)] + self.noise.normal(0, 0.01, len(a)), np.inf)
+        return angles, ranges
+
     def touches(self, x, y):
         return self.solid(x, y) or any(math.hypot(x - px, y - py) < 0.2 for px, py in self.people)
 
 
 def run(room, people, missions, seed=0, receiver=None, limit=120.0, start=None, start_error=(0.15, -0.1, 0.08),
-        event=None):
-    """Drives each named mission in turn. event(world, t) may move people. Returns (world, pilot, log)."""
+        event=None, known=None):
+    """Drives each named mission in turn. event(world, t) may move people. Returns (world, pilot, log).
+
+    known: the room the pilot is told about, when the real one (room) holds things it has no map of.
+    """
     world = World(room, people, seed, start)
     s = world.pose
-    pilot = Pilot(room, (s[0] + start_error[0], s[1] + start_error[1], s[2] + start_error[2]))
+    pilot = Pilot(known or room, (s[0] + start_error[0], s[1] + start_error[1], s[2] + start_error[2]))
+    scans = deque()  # LiDAR scans still on their way to the pilot
     decoder = Decoder(receiver) if receiver else None
     seq, log, t = 0, [], 0.0
     last_ticks = 0
@@ -146,6 +181,11 @@ def run(room, people, missions, seed=0, receiver=None, limit=120.0, start=None, 
                 if world.shots and t - world.shots[0][0] >= 0.25:
                     shot, boxes, markers = world.shots.popleft()
                     pilot.on_camera(world.cam, boxes, markers, shot)
+                if room.get("lidar") and round(t / DT) % 2 == 0:  # 10 scans a second, each 100 ms old on arrival
+                    scans.append((t, *world.scan()))
+                if scans and t - scans[0][0] >= 0.1:
+                    shot, angles, dist = scans.popleft()
+                    pilot.on_scan(angles, dist, shot)
                 ranges = world.ranges()
                 pilot.on_range(ranges, t)
                 steer, gas = pilot.step(t)
@@ -154,10 +194,7 @@ def run(room, people, missions, seed=0, receiver=None, limit=120.0, start=None, 
                     seq += 1
                     reply, steer, gas = decoder.send(line)
                     assert reply == "HINT", reply
-                for eye, sensor in room["car"]["range_sensors"].items():  # the ESP32 firmware's own cutoff
-                    if gas * sensor["x"] > 0 and 0 <= ranges[eye] < 1000 * sensor["stop"]:
-                        gas = 0
-                gyro = world.apply(steer, gas)
+                gyro = world.apply(steer, world.cutoff(gas, ranges))
                 d = (world.ticks - last_ticks) / room["car"]["ticks_per_metre"]
                 last_ticks = world.ticks
                 pilot.on_motion(d if world.v >= 0 else -d, gyro, t)
@@ -167,6 +204,51 @@ def run(room, people, missions, seed=0, receiver=None, limit=120.0, start=None, 
         if decoder:
             decoder.close()
     return world, pilot, log
+
+
+class Car:
+    """Takes the place of link.CarLink, the camera and the LiDAR when server.py runs without hardware."""
+
+    def __init__(self, room):
+        real = copy.deepcopy(room)
+        real["furniture"].append({"name": "box", "min": UNMAPPED_BOX[:2], "max": UNMAPPED_BOX[2:]})
+        self.world = World(real, list(DEFAULT_PEOPLE))
+        self.command, self.armed = (0, 0), False
+        self.telemetry, self.telemetry_time = None, 0.0
+
+    def drive(self, steer, throttle):
+        self.command, self.armed = (steer, throttle), True
+
+    def stop(self):
+        self.command, self.armed = (0, 0), False
+
+    def poll(self):
+        pass  # telemetry never pauses here
+
+    async def run(self, app):
+        """Moves the car 20 times a second and hands the server what its sensors see."""
+        world, yaw, step = self.world, 0.0, 0
+        while True:
+            now = time.monotonic()
+            ranges = world.ranges()
+            steer, gas = self.command
+            gas = world.cutoff(gas, ranges)
+            yaw = nav.wrap(yaw + world.apply(steer, gas))
+            self.telemetry = {"event": "HINT" if self.armed else "LOCKED", "steer": steer, "throttle": gas,
+                              "ticks": world.ticks, "ranges": ranges, "yaw": yaw}
+            self.telemetry_time = now
+            if step % 4 == 0:
+                app.boxes, markers = world.camera()
+                app.pilot.on_camera(world.cam, app.boxes, markers, now)
+                img = np.full((world.cam.h, world.cam.w, 3), 200, np.uint8)
+                for x0, y0, x1, y1 in app.boxes:
+                    cv2.rectangle(img, (int(x0), int(y0)), (int(x1), int(y1)), (60, 60, 220), -1)
+                cv2.putText(img, "SIMULATED CAMERA", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 0), 2)
+                app.frame, app.frame_time = cv2.imencode(".jpg", img)[1].tobytes(), now
+            if step % 2 == 0 and world.room.get("lidar"):
+                app.on_scan(*world.scan(), age=0.0)
+            step += 1
+            await asyncio.sleep(max(0.0, now + DT - time.monotonic()))
 
 
 def draw(room, world, pilot, path):
@@ -192,6 +274,7 @@ def draw(room, world, pilot, path):
 
 
 DEFAULT_PEOPLE = [(1.8, 1.0), (4.2, 2.9), (4.4, 0.6)]
+UNMAPPED_BOX = [3.9, 1.5, 4.2, 1.8]  # only the LiDAR finds this one
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()

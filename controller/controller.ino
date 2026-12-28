@@ -1,7 +1,8 @@
 // ESP32 car controller: laptop commands over Wi-Fi UDP (or USB serial on the bench)
-// drive the steering servo and the speed controller. Receiver.h owns the
-// 250 ms failsafe; every stop path writes neutral pulses. An MPU-6050 on the same I2C
+// drive the steering servo and the motors. Receiver.h owns the
+// 250 ms failsafe; every stop path stops the motors. An MPU-6050 on the same I2C
 // wires as the four range sensors gives the heading the laptop uses between wall markers.
+// A spinning LiDAR (LDROBOT LD19 or STL-19P) on LIDAR_RX_PIN is passed on to the laptop untouched.
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <Wire.h>
@@ -18,6 +19,18 @@
 // Pins for an ESP32 DevKitC (WROOM-32).
 constexpr int SERVO_PIN = 18, ESC_PIN = 19, HALL_PIN = 27, SDA_PIN = 21, SCL_PIN = 22;
 constexpr uint16_t UDP_PORT = 4210;
+
+// The simple car: two N20 gear motors on a DRV8833. Wire AIN1 and BIN1 to MOTOR_FWD_PIN, AIN2 and BIN2 to
+// MOTOR_REV_PIN, and swap one motor's two wires if it turns the wrong way. One motor's encoder
+// channel A goes to HALL_PIN. Set false for a car with a hobby speed controller on ESC_PIN.
+constexpr bool DRV8833 = true;
+constexpr int MOTOR_FWD_PIN = 19, MOTOR_REV_PIN = 23;
+constexpr int MOTOR_MAX_PERCENT = 100;                       // caps speed; full is about 0.8 m/s with 100:1 motors on 6 V
+constexpr uint32_t TICK_GAP_US = DRV8833 ? 100 : 3000;       // shorter gaps are motor noise: encoder ticks are 280 us apart at 0.8 m/s, hall ticks over 20 ms
+
+// LiDAR Tx to this pin, its 5 V from its own regulator, its PWM pin as docs/lidar.md says. 0 bytes arrive if none is fitted.
+constexpr int LIDAR_RX_PIN = 16;
+constexpr uint16_t LIDAR_UDP_PORT = 4211;                    // lidar.PORT on the laptop
 
 // Calibration: measure on the real car with the wheels off the ground.
 constexpr int STEER_CENTER_US = 1500, STEER_SPAN_US = 400;  // +-400 us = full lock
@@ -48,7 +61,7 @@ uint16_t pilotPort = 0;
 
 void IRAM_ATTR onHall() {
   uint32_t now = micros();
-  if (now - hallMicros < 3000) return;  // motor noise: real ticks are over 20 ms apart below 1 m/s
+  if (now - hallMicros < TICK_GAP_US) return;
   hallMicros = now;
   hallTicks = hallTicks + 1;
 }
@@ -145,7 +158,27 @@ void drive() {
   int steer = receiver.steering(), gas = receiver.throttle();
   if (blocked(gas)) gas = 0;
   writeUs(SERVO_PIN, STEER_CENTER_US + steer * STEER_SPAN_US / 1000);
-  writeUs(ESC_PIN, ESC_NEUTRAL_US + gas * (gas > 0 ? ESC_MAX_FWD_US : ESC_MAX_REV_US) / 1000);
+  if (!DRV8833) {
+    writeUs(ESC_PIN, ESC_NEUTRAL_US + gas * (gas > 0 ? ESC_MAX_FWD_US : ESC_MAX_REV_US) / 1000);
+    return;
+  }
+  // Both inputs high is the DRV8833's brake, so a stop holds the car instead of letting it roll on.
+  uint32_t duty = uint32_t(abs(gas)) * 1023 * MOTOR_MAX_PERCENT / 100000;
+  ledcWrite(MOTOR_FWD_PIN, gas > 0 ? duty : gas < 0 ? 0 : 1023);
+  ledcWrite(MOTOR_REV_PIN, gas < 0 ? duty : gas > 0 ? 0 : 1023);
+}
+
+// Sends the LiDAR's bytes to the laptop five packets (235 bytes) at a time; the laptop checks each packet's checksum.
+void relayLidar() {
+  static uint8_t chunk[235];
+  static size_t held = 0;
+  while (Serial2.available() && held < sizeof chunk) chunk[held++] = Serial2.read();
+  if (held < sizeof chunk) return;
+  held = 0;
+  if (!pilotPort) return;  // no laptop yet: drop
+  udp.beginPacket(pilotIp, LIDAR_UDP_PORT);
+  udp.write(chunk, sizeof chunk);
+  udp.endPacket();
 }
 
 void report(Receiver::Event event, bool overUdp) {
@@ -187,8 +220,15 @@ void feedLine(const char* text, size_t len, uint32_t now, bool overUdp) {
 void setup() {
   Serial.begin(115200);
   ledcAttach(SERVO_PIN, 50, 16);
-  ledcAttach(ESC_PIN, 50, 16);
+  if (DRV8833) {
+    ledcAttach(MOTOR_FWD_PIN, 20000, 10);
+    ledcAttach(MOTOR_REV_PIN, 20000, 10);
+  } else {
+    ledcAttach(ESC_PIN, 50, 16);
+  }
   drive();  // neutral first so the ESC arms safely
+  Serial2.setRxBufferSize(8192);  // 0.4 s of LiDAR bytes (about 20 kB a second), in case Wi-Fi stalls the loop
+  Serial2.begin(230400, SERIAL_8N1, LIDAR_RX_PIN, -1);
   for (Range& r : ranges) {  // hold every range sensor in reset
     pinMode(r.xshutPin, OUTPUT);
     digitalWrite(r.xshutPin, LOW);
@@ -219,6 +259,7 @@ size_t serialLength = 0;
 
 void loop() {
   updateYaw();
+  relayLidar();
   uint32_t now = millis();
   Receiver::Event timer = receiver.tick(now);
   if (timer != Receiver::None) {

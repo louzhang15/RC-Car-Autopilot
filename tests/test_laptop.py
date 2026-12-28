@@ -6,11 +6,15 @@ The simulated drives use the compiled ESP32 decoder when build/receiver-test.exe
 (see controller/README.md); otherwise they apply the pilot's commands directly.
 """
 import asyncio
+import copy
 import json
 import math
 import random
+import shutil
+import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -18,12 +22,14 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "laptop"))
+import lidar  # noqa: E402
 import link  # noqa: E402
 import nav  # noqa: E402
 import sim  # noqa: E402
 import vision  # noqa: E402
 from mission import Mission  # noqa: E402
 from pilot import Pilot  # noqa: E402
+from test_lidar import packet  # noqa: E402
 
 ROOM = nav.load_room()
 RECEIVER = next((p for p in (ROOT / "build" / "receiver-test.exe", ROOT / "build" / "receiver-test") if p.exists()), None)
@@ -88,6 +94,17 @@ def test_planner_avoids_people_and_respects_turning_radius():
     assert min(math.hypot(p[0] - 3.0, p[1] - 1.0) for p in path) > 0.5
 
 
+def test_planner_reaches_a_goal_with_a_person_beside_it_and_gives_up_fast():
+    """Both cases used to search 8000 positions, 0.8 s in which the server sends the car nothing."""
+    grid, goal = nav.Grid(ROOM), ROOM["places"]["Inspection Point"]
+    grid.set_obstacles([(4.45, 0.63, 0.25)])
+    assert not grid.free(*goal[:2])  # the person's margin covers the goal itself, not the 15 cm around it
+    path = nav.plan(grid, (3.1, 0.77, 0.23), goal, 0.85 / ROOM["car"]["min_turn_radius"], max_nodes=1000)
+    assert path and math.hypot(path[-1][0] - goal[0], path[-1][1] - goal[1]) < 0.15
+    grid.set_obstacles([(*goal[:2], 0.5)])  # someone stands on the goal
+    assert nav.plan(grid, (3.1, 0.77, 0.23), goal, 0.85 / ROOM["car"]["min_turn_radius"], max_nodes=0) is None
+
+
 def test_car_centre_swings_out_like_a_real_car():
     # The rear axle rolls a quarter circle of radius 1; the centre is half a wheelbase ahead of it.
     pose = (0.15, 0.0, 0.0)
@@ -99,7 +116,8 @@ def test_car_centre_swings_out_like_a_real_car():
 
 def test_people_are_visible_at_the_configured_camera_tilt():
     world = sim.World(ROOM, [])
-    assert world.visible_height((2.0, 0.0)) > 0.9  # a 15 degree tilt fails this: it only shows shins
+    assert world.visible_height((2.0, 0.0)) > 0.8  # feet to hips; a 15 degree tilt fails this: it only shows shins
+    assert world.visible_height((ROOM["camera"]["nearest_person"], 0.0)) > 0.8
 
 
 def test_late_camera_picture_is_read_against_the_pose_it_was_taken_from():
@@ -131,7 +149,7 @@ def test_person_stepping_in_front_is_never_hit():
     for seed in range(1, 7):
         def step_in(world, t):
             if not world.stepped and world.v > 0.3 and t > 3:
-                x, y = vision.car_to_world(world.pose, (0.2365 + 0.2 + 0.45, 0.0))
+                x, y = vision.car_to_world(world.pose, (ROOM["car"]["length"] / 2 + 0.2 + 0.45, 0.0))
                 if not world.solid(x, y):
                     world.people.append((x, y))
                     world.stepped = True
@@ -163,10 +181,11 @@ def test_simulated_runs_never_touch_anything():
         assert not world.collided and [s for _, s, _ in log] == ["arrived", "arrived"], (seed, log)
 
 
-def test_random_rooms_never_touch_anyone():
+@pytest.mark.parametrize("seeds", [range(0, 9), range(9, 17), range(17, 25)])
+def test_random_rooms_never_touch_anyone(seeds):
     """Three people at random spots the car does not know about, on the whole inspection route."""
     arrived = legs = 0
-    for seed in range(25):
+    for seed in seeds:
         rng, grid, people = random.Random(1000 + seed), nav.Grid(ROOM), []
         while len(people) < 3:
             x, y = rng.uniform(0.3, 5.7), rng.uniform(0.3, 3.7)
@@ -177,6 +196,137 @@ def test_random_rooms_never_touch_anyone():
         assert all(s == "arrived" or s.startswith("stopped: ") for _, s, _ in log), (seed, log)
         arrived, legs = arrived + sum(s == "arrived" for _, s, _ in log), legs + len(log)
     assert arrived > 0.85 * legs  # some rooms are truly blocked; there the car must stop and say so
+
+
+SPINNING = {"x": 0.0, "y": 0.0, "yaw": 0.0, "fov_deg": 360, "rays": 360, "max_range": 6.0}  # a 2D LiDAR on the deck
+PHONE = ROOM["iphone"]  # an iPhone Pro looking forward: 44 degrees, 3 m
+
+
+def with_boxes(lidar, boxes):
+    """The real room: boxes the pilot has no map of, and the given LiDAR (None: no LiDAR)."""
+    known, real = copy.deepcopy(ROOM), copy.deepcopy(ROOM)
+    for room in (known, real):
+        room.pop("lidar", None) if lidar is None else room.update(lidar=dict(lidar))
+    real["furniture"] += [{"name": "box", "min": [x, y], "max": [x + 0.4, y + 0.4]} for x, y in boxes]
+    return real, known
+
+
+@pytest.mark.parametrize("lidar", [SPINNING, PHONE])
+def test_lidar_drives_around_a_box_that_is_not_on_the_map(lidar):
+    real, known = with_boxes(lidar, [(1.7, 1.0)])  # across the straight line from Home to B
+    for seed in (1, 2, 3):
+        world, pilot, log = sim.run(real, [], ["B", "Home"], seed, known=known)
+        assert not world.collided and [s for _, s, _ in log] == ["arrived", "arrived"], (seed, log)
+        box = [(x, y) for x, y in pilot.state()["hits"] if 1.6 < x < 2.2 and 0.9 < y < 1.5]
+        assert box, "the box never reached the map"
+
+
+def test_lidar_forgets_what_has_moved_away():
+    known = copy.deepcopy(ROOM)
+    known["lidar"] = dict(SPINNING)
+    world, pilot = sim.World(known, [(2.0, 0.6)]), Pilot(known)
+    pilot.on_scan(*world.scan(), 0.0)
+    assert any(math.hypot(x - 2.0, y - 0.6) < 0.3 for x, y in pilot.state()["hits"])
+    world.people.clear()
+    pilot.on_scan(*world.scan(), 0.1)
+    assert not pilot.state()["hits"]
+
+
+@pytest.mark.parametrize("order", [1, -1])  # POST /scan may send either way round
+def test_a_hole_in_the_scan_does_not_erase_a_person(order):
+    """One lost Wi-Fi packet is five LD19 packets, 48 degrees of the circle."""
+    known = copy.deepcopy(ROOM)
+    known["lidar"] = dict(SPINNING)
+    world, pilot = sim.World(known, [(1.7, 0.9)], start=(0.8, 0.9, 0.0)), Pilot(known, (0.8, 0.9, 0.0))
+    angles, ranges = world.scan()
+    pilot.on_scan(angles, ranges, 0.0)
+    before = pilot.state()["hits"]
+    kept = np.abs(angles) > math.radians(24)
+    pilot.on_scan(angles[kept][::order], ranges[kept][::order], 0.1)
+    assert before and pilot.state()["hits"] == before
+
+
+def beside(room, lidar, pose):
+    room = copy.deepcopy(room)
+    room["lidar"] = dict(lidar)
+    return room, Pilot(room, pose)
+
+
+def test_phone_does_not_erase_a_low_box_it_can_no_longer_see():
+    room, pilot = beside(ROOM, PHONE, (0.8, 0.9, 0.0))
+    angles = np.linspace(-0.38, 0.38, 64)
+    pilot.on_scan(angles, 0.35 / np.cos(angles), 0.0)  # a low box 35 cm ahead of the lens
+    before = pilot.state()["hits"]
+    pilot.on_scan(angles, np.full(64, np.inf), 0.1)  # too near to be in the picture now
+    assert before and pilot.state()["hits"] == before
+
+
+def test_phone_sees_that_someone_has_left():
+    """The app paints open floor beyond 3 m and "no reading" alike, so such a ray has no range, only a free distance."""
+    room, pilot = beside(ROOM, PHONE, (0.8, 0.9, 0.0))
+    angles = np.linspace(-0.38, 0.38, 64)
+    person = np.abs(angles) < 0.2
+    pilot.on_scan(angles, np.where(person, 1.2, 0.0), 0.0, np.where(person, 1.2, 2.5))
+    assert pilot.state()["hits"]
+    pilot.on_scan(angles, np.zeros(64), 0.1, np.full(64, 2.5))
+    assert not pilot.state()["hits"]
+
+
+def test_dashboard_drops_a_hit_when_the_planner_does():
+    room, pilot = beside(ROOM, SPINNING, (0.8, 0.9, 0.0))
+    pilot.on_scan([-0.1, 0.0, 0.1], [1.0, 1.0, 1.0], 0.0)
+    pilot.step(29.0)
+    assert pilot.state()["hits"]
+    pilot.step(31.0)
+    assert not pilot.state()["hits"]
+
+
+def test_lidar_ignores_the_car_itself():
+    room, pilot = beside(ROOM, SPINNING, (0.8, 0.9, 0.0))
+    angles, ranges = sim.World(room, [], start=(0.8, 0.9, 0.0)).scan()
+    ranges[np.abs(angles) < 0.2] = 0.08  # the camera mast stands in the LiDAR's plane
+    pilot.on_scan(angles, ranges, 0.0)
+    pilot.step(0.0)
+    assert not pilot.state()["hits"] and pilot.grid.body_clearance(pilot.pose) > 0.3
+
+
+def test_lidar_keeps_a_box_that_stands_against_the_sofa():
+    real = copy.deepcopy(ROOM)
+    real["furniture"].append({"name": "box", "min": [1.0, 2.92], "max": [1.4, 3.1]})  # 18 cm deep
+    pose = (1.2, 1.8, math.pi / 2)
+    room, pilot = beside(ROOM, SPINNING, pose)
+    real["lidar"] = dict(SPINNING)
+    pilot.on_scan(*sim.World(real, [], start=pose).scan(), 0.0)
+    assert any(1.0 <= x <= 1.4 and 2.85 < y < 3.0 for x, y in pilot.state()["hits"])
+
+
+def test_a_blind_lidar_does_not_count_as_a_fresh_scan():
+    import server
+    app = server.App(ROOM, None, "tok")
+    angles = np.linspace(-3, 3, 450)
+    app.on_scan(angles, np.zeros(450))  # covered window: every reading is "not valid"
+    assert app.scan_time == 0.0
+    app.on_scan(angles, np.full(450, 2.0))
+    assert app.scan_time > 0.0
+
+
+@pytest.mark.parametrize("lidar", [SPINNING, PHONE])
+def test_random_rooms_with_unmapped_boxes_never_touch_anything(lidar):
+    """Two boxes and two people at random spots the pilot has no map of."""
+    arrived = legs = 0
+    for seed in range(10):
+        rng, grid, spots = random.Random(2000 + seed), nav.Grid(ROOM), []
+        while len(spots) < 4:
+            x, y = rng.uniform(0.5, 5.3), rng.uniform(0.5, 3.3)
+            if all(grid.clearance(x + dx, y + dy) > 0.2 and math.hypot(x + dx - p[0], y + dy - p[1]) > 0.9
+                   for dx in (0, 0.4) for dy in (0, 0.4) for p in ROOM["places"].values()):
+                spots.append((x, y))
+        real, known = with_boxes(lidar, spots[:2])
+        world, _, log = sim.run(real, spots[2:], ["Inspection Point", "B", "Home"], seed, known=known)
+        assert not world.collided, (seed, spots, log)
+        assert all(s == "arrived" or s.startswith("stopped: ") for _, s, _ in log), (seed, log)
+        arrived, legs = arrived + sum(s == "arrived" for _, s, _ in log), legs + len(log)
+    assert arrived > 0.8 * legs
 
 
 def test_mission_saves_photo_and_report(tmp_path):
@@ -289,6 +439,16 @@ def test_server_drives_the_car_over_udp():
         shots.append(1)
         return web.Response(body=jpeg.tobytes(), content_type="image/jpeg")
 
+    # What an LD19 at Home sends in one turn, as the car's ESP32 would pass it on.
+    _, around = sim.World(ROOM, []).scan()
+    turn = b"".join(packet(9.6 * i, [int(1000 * around[(round(-(9.6 * i + 0.8 * j)) + 180) % 360]) for j in range(12)])
+                    for i in range(38))
+
+    async def spin(transport):
+        while True:
+            transport.sendto(turn, ("127.0.0.1", lidar.PORT))
+            await asyncio.sleep(0.1)
+
     async def scenario():
         loop = asyncio.get_running_loop()
         transport, fake = await loop.create_datagram_endpoint(lambda: FakeCar("k3y"), local_addr=("127.0.0.1", 0))
@@ -305,9 +465,18 @@ def test_server_drives_the_car_over_udp():
             while (await (await client.get("/state?k=tok")).json())["frame_age"] is None:
                 await asyncio.sleep(0.05)
             assert (await client.post("/go?k=tok", json={"place": "B"})).status == 200
+            await asyncio.sleep(0.3)
+            state = await (await client.get("/state?k=tok")).json()
+            assert state["status"] == "stopped: LiDAR feed lost", state["status"]
+            assert (await client.post("/scan?k=tok", json={"angles": [0, 1], "ranges": [1]})).status == 400
+            assert (await client.post("/scan?k=tok", json={"angles": [0.0], "ranges": [9.0]})).status == 200
+            spinning = asyncio.create_task(spin(transport))
+            await asyncio.sleep(0.3)
+            assert (await client.post("/go?k=tok", json={"place": "B"})).status == 200
             await asyncio.sleep(1.0)
             state = await (await client.get("/state?k=tok")).json()
             assert state["status"] == "driving", state["status"]
+            assert not state["hits"], "the walls and furniture on the map must not be added again"
             assert (await client.post("/go?k=tok", json={"place": "Home"})).status == 409  # already driving
             assert (await client.post("/stop?k=tok")).status == 200
             stopped = len(fake.lines)
@@ -319,6 +488,7 @@ def test_server_drives_the_car_over_udp():
             state = await (await client.get("/state?k=tok")).json()
             assert state["status"] == "stopped: range sensor not answering", state["status"]
         finally:
+            spinning.cancel()
             await client.close()
             await cam.close()
             transport.close()
@@ -327,7 +497,63 @@ def test_server_drives_the_car_over_udp():
 
     lines = asyncio.run(scenario())
     first = lines.index("ARM")
-    assert all(line.split(",")[2:] == ["0", "0", "1"] for line in lines[:first])  # parked: telemetry requests only
+    # Parked, and refused to start without LiDAR: telemetry requests and that STOP only.
+    assert all(line == "STOP" or line.split(",")[2:] == ["0", "0", "1"] for line in lines[:first])
     drives = [line for line in lines[first:] if line.startswith("V2,")]
     assert len(drives) >= 5 and any(int(line.split(",")[3]) > 0 for line in drives)
     assert "STOP" in lines
+
+
+def test_server_without_hardware_drives_the_simulated_car():
+    from aiohttp.test_utils import TestClient, TestServer
+    import server
+
+    async def scenario():
+        car = sim.Car(ROOM)
+        client = TestClient(TestServer(server.make_app(ROOM, car, "tok")))
+        await client.start_server()
+        try:
+            await asyncio.sleep(1.0)
+            assert (await client.post("/go?k=tok", json={"place": "Inspection Point"})).status == 200
+            for _ in range(240):
+                await asyncio.sleep(0.25)
+                state = await (await client.get("/state?k=tok")).json()
+                if state["status"] == "arrived" or state["status"].startswith("stopped"):
+                    break
+            return car, state
+        finally:
+            await client.close()
+
+    car, state = asyncio.run(scenario())
+    assert state["status"] == "arrived" and state["simulated"], state["status"]
+    assert not car.world.collided
+    x0, y0, x1, y1 = sim.UNMAPPED_BOX
+    assert any(x0 - 0.1 < x < x1 + 0.1 and y0 - 0.1 < y < y1 + 0.1 for x, y in state["hits"]), "LiDAR missed the box"
+
+
+@pytest.mark.parametrize("args, why", [
+    (["--car", "1.2.3.4", "--key", "k", "--camera", "1.2.3.5", "--camera-key", "c"], "cannot drive on simulated LiDAR"),
+    (["--lidar", "ld19"], "are required with real hardware"),
+    (["--car", "1.2.3.4", "--key", "k", "--camera", "1.2.3.5", "--camera-key", "c", "--lidar", "ld19", "--room", "bare"],
+     "has no lidar block"),
+    (["--lidar", "iphone", "--camera", "1.2.3.5", "--camera-key", "c"], "go together"),
+])
+def test_server_refuses_a_real_car_with_a_simulated_lidar(args, why, monkeypatch, capsys, tmp_path):
+    import server
+    bare = tmp_path / "bare.json"
+    bare.write_text(json.dumps({k: v for k, v in json.loads(nav.ROOM.read_text()).items() if k != "lidar"}))
+    monkeypatch.setattr(sys, "argv", ["server.py", *(str(bare) if a == "bare" else a for a in args)])
+    monkeypatch.setattr(server.vision, "PersonDetector", lambda: SimpleNamespace(yolo=True))
+    monkeypatch.setattr(server, "ensure_cert", lambda ip: pytest.fail("the server went on to start"))
+    with pytest.raises(SystemExit):
+        server.main()
+    assert why in capsys.readouterr().err
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")
+def test_dashboard_script_has_no_syntax_error():
+    """One typing error kills the whole page, STOP button included."""
+    page = (ROOT / "laptop" / "static" / "dashboard.html").read_text(encoding="utf8")
+    script = page.split("<script>")[1].split("</script>")[0]
+    done = subprocess.run(["node", "--check", "-"], input=script.encode("utf8"), capture_output=True)
+    assert done.returncode == 0, done.stderr.decode("utf8", "replace")

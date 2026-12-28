@@ -21,27 +21,53 @@
     "Inspection Point": [4.6, 1.0, 0]
   },
   "car": {
-    "wheelbase": 0.313,
-    "min_turn_radius": 0.75,
-    "body_offset": 0.115,
-    "body_radius": 0.175,
-    "clearance": 0.12,
-    "ticks_per_metre": 36.0,
+    "_note": "The simple 229 x 118 mm car. Sizes come from the 3D model, not a built car: measure yours. ticks_per_metre assumes a 7-pulse encoder, a 100:1 N20 gearbox and 50 mm wheels.",
+    "length": 0.229,
+    "width": 0.118,
+    "wheelbase": 0.130,
+    "min_turn_radius": 0.32,
+    "body_offset": 0.057,
+    "body_radius": 0.085,
+    "clearance": 0.10,
+    "ticks_per_metre": 4456.0,
     "cruise_throttle": 500,
     "allow_reverse": true,
     "gyro_sign": 1,
     "range_sensors": {
-      "front": {"x": 0.237, "y": 0.0, "yaw": 0, "stop": 0.3},
-      "rear": {"x": -0.237, "y": 0.0, "yaw": 180, "stop": 0.3},
-      "left": {"x": 0.229, "y": 0.014, "yaw": 50, "stop": 0.15},
-      "right": {"x": 0.229, "y": -0.014, "yaw": -50, "stop": 0.15}
+      "front": {"x": 0.111, "y": 0.0, "yaw": 0, "stop": 0.3},
+      "rear": {"x": -0.097, "y": 0.0, "yaw": 180, "stop": 0.3},
+      "left": {"x": 0.105, "y": 0.020, "yaw": 50, "stop": 0.15},
+      "right": {"x": 0.105, "y": -0.020, "yaw": -50, "stop": 0.15}
     },
     "max_speed": 1.0
   },
-  "camera": {
-    "forward_offset": 0.064,
-    "height": 0.266,
+  "lidar": {
+    "_note": "Where the LiDAR sits on the car and what it covers. fov_deg and rays are only for the simulator. To drive without LiDAR start the server with --lidar none.",
+    "x": 0.0,
+    "y": 0.0,
+    "yaw": 0,
+    "fov_deg": 360,
+    "rays": 360,
+    "max_range": 6.0
+  },
+  "iphone": {
+    "_note": "Used instead of the lidar block with --lidar iphone. The phone stands upright on the car. height: lens above the floor in metres. pitch_deg: how far the lens looks down. blind: distance to the nearest floor the picture shows, plus a little; it grows with the height. fov_deg is from a real Record3D recording (portrait).",
+    "x": 0.05,
+    "y": 0.0,
+    "yaw": 0,
+    "height": 0.2,
     "pitch_deg": 0,
+    "blind": 0.4,
+    "fov_deg": 44,
+    "rays": 64,
+    "max_range": 3.0
+  },
+  "camera": {
+    "_note": "nearest_person: metres. Closer than this the low camera shows too little of a standing person to detect, so the LiDAR and range sensors cover it.",
+    "forward_offset": 0.03,
+    "height": 0.112,
+    "pitch_deg": 0,
+    "nearest_person": 1.8,
     "hfov_deg": 55
   }
 }

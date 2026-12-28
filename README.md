@@ -12,9 +12,13 @@ The laptop is the computer. An ESP32-CAM on the car sends camera frames to it ov
 - [camera/camera.ino](camera/camera.ino): ESP32-CAM sketch that serves the newest JPEG frame.
 - [laptop/mission.py](laptop/mission.py): the inspection mission: drive there, save a photo, drive Home, write a report.
 - [laptop/pilot.py](laptop/pilot.py), [nav.py](laptop/nav.py), [vision.py](laptop/vision.py): localization (encoder, car gyro, ArUco wall markers), person detection and placement, car-shaped path planning and path following.
-- [controller/controller.ino](controller/controller.ino): Wi-Fi UDP commands to servo and ESC pulses, range-sensor stop (front, rear and both front corners), wheel encoder, 250 ms failsafe.
+- [laptop/lidar.py](laptop/lidar.py): LiDAR inputs for obstacles the map does not have. [docs/lidar.md](docs/lidar.md) compares the sensors, with prices, wiring, licenses and what is tested.
+- [laptop/iphone.py](laptop/iphone.py): iPhone Pro depth over Wi-Fi from the Record3D app.
+- **[Setup steps for the simple car](docs/simple-car-setup.md).** Without any hardware, `python laptop/server.py` shows a simulated car, camera and LiDAR on the dashboard.
+- [controller/controller.ino](controller/controller.ino): Wi-Fi UDP commands to the steering servo and the motors (DRV8833 for the simple car, or a speed controller), range-sensor stop (front, rear and both front corners), wheel encoder, LiDAR pass-through, 250 ms failsafe.
+- [laptop/room.json](laptop/room.json) describes the simple 229 x 118 mm car. Its sizes come from the 3D model. The build guide still describes the earlier, larger crawler.
 - [cad/car-assembly.step](cad/car-assembly.step), built in SolidCraft with the printable parts beside it. The stock car is drawn from published sizes, so measure before printing.
-- Checks without hardware: `.venv/Scripts/python -m pytest tests/test_laptop.py` and `.venv/Scripts/python laptop/sim.py --receiver build/receiver-test.exe`.
+- Checks without hardware: `.venv/Scripts/python -m pytest tests/test_laptop.py tests/test_lidar.py` and `.venv/Scripts/python laptop/sim.py --receiver build/receiver-test.exe`.
 
 No part of this has run on a real car yet.
 

@@ -93,6 +93,8 @@ python -m venv .venv
 arduino-cli lib install VL53L1X
 ```
 
+The code is set up for the smaller car in [simple-car-setup.md](simple-car-setup.md). For this crawler, first set `DRV8833 = false` in `controller/controller.ino` and put back the crawler's `car` block in `laptop/room.json` (`git show d7e810e:laptop/room.json` prints it), with `"length": 0.473` and `"width": 0.248` added.
+
 1. Copy `controller/secrets.example.h` to `controller/secrets.h` and fill in Wi-Fi name, password and a long random `PILOT_KEY`. Do the same for `camera/secrets.example.h` with a different random `CAMERA_KEY`.
 2. Flash the car: `arduino-cli compile --fqbn esp32:esp32:esp32 controller` then `arduino-cli upload -p COM5 --fqbn esp32:esp32:esp32 controller` (your COM port). Keep the car still for the first second after power-on while the gyro measures its offset.
 3. Flash the camera on its ESP32-CAM-MB board: `arduino-cli compile --fqbn esp32:esp32:esp32cam camera` then `arduino-cli upload -p COM6 --fqbn esp32:esp32:esp32cam camera`. Its serial output prints its address.
@@ -102,7 +104,7 @@ arduino-cli lib install VL53L1X
 7. Start the laptop side and open the printed dashboard link:
 
 ```powershell
-.venv\Scripts\python laptop\server.py --camera 192.168.1.51 --camera-key "your CAMERA_KEY" --car 192.168.1.50 --key "your PILOT_KEY"
+.venv\Scripts\python laptop\server.py --camera 192.168.1.51 --camera-key "your CAMERA_KEY" --car 192.168.1.50 --key "your PILOT_KEY" --lidar none
 ```
 
 Accept the certificate warning once. Put the car on a named place, pointing the way `room.json` says (the third number, in degrees), and press that place under "Car is at". Then:

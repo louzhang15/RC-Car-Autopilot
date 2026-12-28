@@ -1,13 +1,15 @@
 """Laptop autopilot: pulls frames from the ESP32-CAM, serves the dashboard, runs the 20 Hz drive loop.
 
+    python laptop/server.py                     (no hardware: a simulated car, camera and LiDAR)
     python laptop/server.py --camera 192.168.1.51 --camera-key <CAMERA_KEY from camera/secrets.h> \
-        --car 192.168.1.50 --key <PILOT_KEY from controller/secrets.h>
+        --car 192.168.1.50 --key <PILOT_KEY from controller/secrets.h> --lidar ld19
 
 Open the printed dashboard URL on the laptop. Leave out --car to watch the camera and map without driving.
 """
 import argparse
 import asyncio
 import datetime
+import importlib.util
 import ipaddress
 import json
 import math
@@ -25,9 +27,12 @@ import aiohttp
 from aiohttp import web
 
 sys.path.insert(0, str(Path(__file__).parent))
+import lidar  # noqa: E402
 import nav  # noqa: E402
+import sim  # noqa: E402
 import vision  # noqa: E402
 from link import CarLink  # noqa: E402
+from iphone import Record3D  # noqa: E402
 from mission import Mission  # noqa: E402
 from pilot import Pilot  # noqa: E402
 
@@ -71,6 +76,7 @@ class App:
         self.pilot = Pilot(room)
         self.detect = vision.PersonDetector()
         self.frame, self.frame_time = None, 0.0
+        self.scan_time = 0.0
         self.mission = None
         self.last_yaw = None
         self.last_ticks = None
@@ -107,6 +113,29 @@ class App:
         self.boxes = boxes
         self.pilot.on_camera(cam, boxes, markers, shot)
         self.frame, self.frame_time = jpeg, shot
+
+    # LiDAR -------------------------------------------------------------------
+    def on_scan(self, angles, ranges, free=None, age=0.05):
+        """A scan from any source. age: seconds since it was taken; a spinning sensor's turn is 50 ms old on average."""
+        now = time.monotonic()
+        usable = np.asarray(ranges) > 0 if free is None else (np.asarray(ranges) > 0) | (np.asarray(free) > 0)
+        if usable.mean() > 1 / 3:  # a covered or broken sensor keeps sending; the drive loop must still stop the car
+            self.scan_time = now
+        self.pilot.on_scan(angles, ranges, now - age, free)
+
+    async def scan(self, request):
+        """POST {"angles": [...], "ranges": [...]}: lets any other LiDAR source feed the pilot (see lidar.py for the units)."""
+        body = await request.json()
+        try:
+            angles, ranges = (np.asarray(body[k], float) for k in ("angles", "ranges"))
+        except (KeyError, TypeError, ValueError):
+            raise web.HTTPBadRequest(text="angles and ranges must be lists of numbers")
+        if angles.ndim != 1 or angles.shape != ranges.shape or not 0 < len(angles) <= 4000 or np.isnan(angles).any():
+            raise web.HTTPBadRequest(text="angles and ranges must be two lists of the same length, 1 to 4000 numbers")
+        if not self.room.get("lidar"):
+            raise web.HTTPConflict(text="room.json has no lidar block")
+        self.on_scan(angles, np.nan_to_num(ranges, nan=0.0))
+        return web.json_response({"ok": True})
 
     # Drive loop --------------------------------------------------------------
     def odometry(self, telemetry, now):
@@ -157,6 +186,8 @@ class App:
         self.started = self.started or now
         if now - self.frame_time > 1.0:
             self.halt("stopped: camera feed lost")
+        elif self.room.get("lidar") and now - self.scan_time > 1.0:
+            self.halt("stopped: LiDAR feed lost")
         elif now - max(self.seen, self.started) > 0.5:
             self.halt("stopped: no reply from car")
         elif t and self.seen > self.started and min(t["ranges"].values()) < -1:
@@ -175,7 +206,7 @@ class App:
         s.update(car=self.car.telemetry if self.car else None, driving_enabled=bool(self.car),
                  mission=self.mission.report if self.mission else None,
                  frame_age=round(time.monotonic() - self.frame_time, 1) if self.frame else None,
-                 boxes=self.boxes, places=list(self.room["places"]), room=self.room)
+                 boxes=self.boxes, places=list(self.room["places"]), room=self.room, simulated=isinstance(self.car, sim.Car))
         return web.json_response(s)
 
     async def place(self, request):
@@ -227,24 +258,37 @@ class App:
         return resp
 
 
-def make_app(room, car, token, camera=None):
-    """camera: the ESP32-CAM capture URL including its key, or None to run without frames."""
+def make_app(room, car, token, camera=None, iphone=None):
+    """camera: the ESP32-CAM capture URL including its key, or None to run without frames.
+
+    LiDAR scans come from the simulated car, from the iPhone at the address `iphone`, or else through the car's ESP32.
+    """
     app = App(room, car, token, camera)
     web_app = web.Application(middlewares=[app.auth])
     web_app.add_routes([
         web.get("/", lambda r: web.FileResponse(HERE / "static" / "dashboard.html")),
         web.get("/state", app.state), web.get("/frame.jpg", app.frame_jpg),
         web.post("/go", app.go), web.post("/inspect", app.inspect), web.post("/stop", app.stop), web.post("/pose", app.set_pose),
+        web.post("/scan", app.scan),
     ])
 
     async def begin(_):
         web_app["tasks"] = [asyncio.create_task(app.drive_loop())]
         if camera:
             web_app["tasks"].append(asyncio.create_task(app.camera_loop()))
+        if isinstance(car, sim.Car):
+            web_app["tasks"].append(asyncio.create_task(car.run(app)))
+        elif iphone:
+            web_app["tasks"].append(asyncio.create_task(Record3D(iphone, room["lidar"], app.on_scan).run()))
+        elif car and room.get("lidar"):  # the car's ESP32 passes the LiDAR's bytes on to this port
+            web_app["lidar"], _ = await asyncio.get_running_loop().create_datagram_endpoint(
+                lambda: lidar.Ld19Udp(car.addr[0], app.on_scan), local_addr=("0.0.0.0", lidar.PORT))
 
     async def end(_):
         for task in web_app["tasks"]:
             task.cancel()
+        if "lidar" in web_app:
+            web_app["lidar"].close()
         if app.mission:
             app.mission.finish("interrupted")
         if car:
@@ -262,33 +306,54 @@ def main():
     ap.add_argument("--camera-key", help="CAMERA_KEY from camera/secrets.h")
     ap.add_argument("--car", help="ESP32 IP address; omit to run without driving")
     ap.add_argument("--key", help="PILOT_KEY from controller/secrets.h")
+    ap.add_argument("--lidar", choices=["sim", "ld19", "iphone", "none"], default="sim",
+                    help="sim: simulated (default); ld19: LD19 or STL-19P on the car's ESP32; iphone: Record3D app over Wi-Fi")
+    ap.add_argument("--iphone", help="address the Record3D app shows, for --lidar iphone")
     ap.add_argument("--port", type=int, default=8443)
     ap.add_argument("--room", default=str(nav.ROOM))
     a = ap.parse_args()
     if a.car and not a.key:
         ap.error("--car needs --key")
-    if not (a.camera and a.camera_key):
-        ap.error("--camera and --camera-key are required")
-    camera = f"http://{a.camera}/capture?k={a.camera_key}"
+    simulated = not (a.car or a.camera or a.iphone) and a.lidar in ("sim", "none")
+    if not simulated and not (a.camera and a.camera_key):
+        ap.error("--camera and --camera-key are required with real hardware")
+    if a.car and a.lidar == "sim":
+        ap.error("a real car cannot drive on simulated LiDAR: add --lidar ld19, --lidar iphone or --lidar none")
+    if a.lidar == "ld19" and not a.car:
+        ap.error("--lidar ld19 needs --car: the scans come through the car's ESP32")
+    if (a.lidar == "iphone") != bool(a.iphone):
+        ap.error("--lidar iphone and --iphone ADDRESS go together")
+    room = nav.load_room(a.room)
+    block = {"ld19": "lidar", "iphone": "iphone"}.get(a.lidar)
+    if block and block not in room:
+        ap.error(f"{a.room} has no {block} block: copy it from laptop/room.json")
+    if a.iphone and importlib.util.find_spec("aiortc") is None:
+        ap.error("--lidar iphone needs: pip install aiortc")
+    camera = f"http://{a.camera}/capture?k={a.camera_key}" if a.camera else None
 
     if a.car and vision.PersonDetector().yolo is None:
         ap.error("driving needs person detection: pip install ultralytics "
                  "(the built-in fallback needs whole people in view, and this low camera sees legs)")
 
-    room = nav.load_room(a.room)
+    if a.lidar == "none":
+        room.pop("lidar", None)
+    elif a.lidar == "iphone":
+        room["lidar"] = room["iphone"]
     token = secrets.token_urlsafe(12)
     ip = lan_ip()
 
     async def start():
-        car = await CarLink(a.car, a.key).open() if a.car else None
-        return make_app(room, car, token, camera)
+        car = await CarLink(a.car, a.key).open() if a.car else sim.Car(room) if simulated else None
+        return make_app(room, car, token, camera, a.iphone)
 
     cert, key = ensure_cert(ip)
     ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
     ctx.load_cert_chain(cert, key)
     print(f"Dashboard (accept the certificate warning): https://{ip}:{a.port}/?k={token}")
-    print(f"Camera: http://{a.camera}/capture")
-    print("Driving:", f"car at {a.car}" if a.car else "off (no --car)")
+    if a.camera:
+        print(f"Camera: http://{a.camera}/capture")
+    print("Driving:", f"car at {a.car}" if a.car else "SIMULATED car, camera and LiDAR" if simulated else "off (no --car)")
+    print("LiDAR:", a.lidar)
     web.run_app(start(), port=a.port, ssl_context=ctx, print=None)
 
 

@@ -1,6 +1,6 @@
 # ESP32 car controller
 
-The sketch takes steering and throttle commands from the laptop over Wi-Fi UDP (port 4210), or from USB serial on the bench, and drives the steering servo (GPIO 18) and speed controller (GPIO 19) with 50 Hz pulses. Wiring and calibration are in [the build guide](../docs/build-guide.md).
+The sketch takes steering and throttle commands from the laptop over Wi-Fi UDP (port 4210), or from USB serial on the bench, and drives the steering servo (GPIO 18) and the motors. With `DRV8833 = true` (the simple car) GPIO 19 and GPIO 23 feed the motor driver's forward and reverse inputs with 20 kHz PWM; with `false` GPIO 19 sends 50 Hz pulses to a speed controller. Bytes from a LiDAR on GPIO 16 (230400 baud) go to the laptop's UDP port 4211 unchanged. Wiring for the simple car is in [simple-car-setup.md](../docs/simple-car-setup.md), and for the larger crawler in [the build guide](../docs/build-guide.md).
 
 Copy `secrets.example.h` to `secrets.h` (git-ignored) and fill it in, then compile:
 
