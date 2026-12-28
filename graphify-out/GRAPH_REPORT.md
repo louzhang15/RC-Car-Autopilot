@@ -1,17 +1,17 @@
 # Graph Report - lidar-autopilot  (2026-12-27)
 
 ## Corpus Check
-- 30 files · ~26,696 words
+- 30 files · ~26,846 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 5 file(s) not represented in the graph (top: (none) 3, .ino 2)
 
 ## Summary
-- 540 nodes · 961 edges · 27 communities (15 shown, 12 thin omitted)
-- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 60 edges (avg confidence: 0.87)
+- 541 nodes · 962 edges · 27 communities (14 shown, 13 thin omitted)
+- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 60 edges (avg confidence: 0.86)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `d7e810e3`
+- Built from commit: `b2c3e64d`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -31,7 +31,6 @@
 - Follower
 - Filter
 - test_server_drives_the_car_over_udp
-- test_laptop.py
 - Record3D
 - parametrize
 - beside
@@ -62,7 +61,7 @@
   docs/lidar.md → laptop/lidar.py
 - `How it works` --references--> `depth_to_scan()`  [INFERRED]
   docs/lidar.md → laptop/lidar.py
-- `test_filter_reports_a_lost_position()` --uses--> `Pilot`  [INFERRED]
+- `test_late_camera_picture_is_read_against_the_pose_it_was_taken_from()` --calls--> `Pilot`  [INFERRED]
   tests/test_laptop.py → laptop/pilot.py
 
 ## Import Cycles
@@ -72,7 +71,7 @@
 - **Inspection mission: destination, verified photo, return** — docs_implementation_plan_runner, docs_product_requirements_point, docs_implementation_plan_arrival, docs_implementation_plan_photo, docs_product_requirements_home [EXTRACTED 1.00]
 - **Layered stopping and explicit restart** — docs_product_requirements_r04, docs_implementation_plan_supervisor, docs_implementation_plan_watchdog, docs_implementation_plan_latch, docs_implementation_plan_preflight [EXTRACTED 1.00]
 
-## Communities (27 total, 12 thin omitted)
+## Communities (27 total, 13 thin omitted)
 
 ### Community 0 - "test_lidar.py"
 Cohesion: 0.08
@@ -96,7 +95,7 @@ Nodes (22): Receiver, cr_, discard_, Event, Armed, Hint, Invalid, Locked (+14 mo
 
 ### Community 6 - "Pilot"
 Cohesion: 0.05
-Nodes (7): Mission, Tracks, Pilot, App, detect_markers(), PersonDetector, test_mission_saves_photo_and_report()
+Nodes (10): Mission, Tracks, Pilot, App, detect_markers(), PersonDetector, test_filter_reports_a_lost_position(), test_late_camera_picture_is_read_against_the_pose_it_was_taken_from() (+2 more)
 
 ### Community 8 - "plan"
 Cohesion: 0.36
@@ -118,10 +117,6 @@ Nodes (26): Command contract, ESP32 car controller, Host test of the decoder, Bu
 Cohesion: 0.21
 Nodes (7): FakeCar, test_link_recovers_after_laptop_restart_and_late_car(), scenario(), test_server_drives_the_car_over_udp(), capture(), scenario(), spin()
 
-### Community 17 - "test_laptop.py"
-Cohesion: 0.11
-Nodes (3): test_filter_reports_a_lost_position(), test_late_camera_picture_is_read_against_the_pose_it_was_taken_from(), test_lidar_forgets_what_has_moved_away()
-
 ### Community 18 - "Record3D"
 Cohesion: 0.10
 Nodes (7): Record3D, within(), crc8(), LD19, Ld19Udp, make_app(), begin()
@@ -136,13 +131,13 @@ Nodes (6): beside(), test_dashboard_drops_a_hit_when_the_planner_does(), test_li
 
 ## Knowledge Gaps
 - **22 isolated node(s):** `cr_`, `discard_`, `Armed`, `Hint`, `Invalid` (+17 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 217 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **12 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 218 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **13 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Pilot` connect `Pilot` to `sim.py`, `server.py`, `test_laptop.py`, `parametrize`, `beside`?**
+- **Why does `Pilot` connect `Pilot` to `sim.py`, `server.py`, `parametrize`, `beside`?**
   _High betweenness centrality (0.062) - this node is a cross-community bridge._
 - **Are the 8 inferred relationships involving `Pilot` (e.g. with `App` and `beside()`) actually correct?**
   _`Pilot` has 8 INFERRED edges - model-reasoned connections that need verification._

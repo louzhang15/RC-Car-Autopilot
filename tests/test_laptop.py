@@ -424,12 +424,18 @@ def test_carried_or_restarted_car_does_not_corrupt_the_pose():
     assert app.pilot.pose == before and app.pilot.status == "stopped: car restarted"
 
 
+def test_person_detector_runs_on_a_picture():
+    assert vision.PersonDetector()(np.full((480, 640, 3), 128, np.uint8)) == []
+
+
 @needs_decoder
-def test_server_drives_the_car_over_udp():
+def test_server_drives_the_car_over_udp(monkeypatch):
     from aiohttp import web
     from aiohttp.test_utils import TestClient, TestServer
     import server
 
+    # On a busy PC the real detector can need over 1 s, and then the server rightly stops the car.
+    monkeypatch.setattr(vision, "PersonDetector", lambda: lambda bgr: [])
     ok, jpeg = cv2.imencode(".jpg", np.full((480, 640, 3), 128, np.uint8))
     shots = []
 

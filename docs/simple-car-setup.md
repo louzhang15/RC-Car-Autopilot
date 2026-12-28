@@ -112,6 +112,7 @@ Then, on the floor, measure `ticks_per_metre` (2 m straight) and `min_turn_radiu
 | What you see | Likely cause |
 |---|---|
 | "stopped: LiDAR feed lost" with the D500 | The Windows firewall blocks UDP 4211, or Tx is not on GPIO 16 |
+| "stopped: camera feed lost" | The camera is off or out of Wi-Fi range, or the laptop is too busy: person detection needs 0.03 s per picture, and over 1 s when other programs use every core. Close them |
 | "iPhone LiDAR: TimeoutError" in the terminal | Wrong address, the red button is not pressed, another device is already watching the stream, or the Python 3.10 note in step 1 |
 | "stopped: range sensor not answering" | A dashboard number of -2 shows which one |
 | "stopped: wheels not turning" | SLP is not at 3V3, or the encoder wire is not on GPIO 27 |
