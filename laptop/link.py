@@ -72,7 +72,7 @@ class CarLink(asyncio.DatagramProtocol):
     def arm(self):
         self._send("ARM")
         self.armed = True
-        self.arming = asyncio.get_running_loop().time() + 0.25
+        self.arming = asyncio.get_running_loop().time() + 0.4
 
     def drive(self, steer, throttle):
         if not self.armed:

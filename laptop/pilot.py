@@ -13,12 +13,17 @@ import nav
 import vision
 
 
+MOVING_NEAR = 1.3  # metres; wait while something moves this near: 1.4 m/s for the 0.7 s from beam to standstill, plus the car
+
 
 class Pilot:
     def __init__(self, room, start=None):
         self.room, self.grid = room, nav.Grid(room)
         self.known = nav.Grid(room)  # the same map without range-sensor hits
         self.car = room["car"]
+        self.walls = self.grid.dist.copy()  # metres to the nearest wall or furniture on the map
+        self.slope = np.gradient(self.walls, self.grid.res)[::-1]
+        self.matched = -math.inf
         self.k_max = 1 / self.car["min_turn_radius"]
         self.goal = self.follower = None
         self.goal_name, self.status = None, "idle"
@@ -38,6 +43,9 @@ class Pilot:
         self.trail = deque(maxlen=40)  # (time, pose) for the last 2 s
         self.filter = nav.Filter()
         self.misfits = 0  # marker sightings in a row that do not fit the pose
+        self.rolling = 0  # 1 forward, -1 backward, 0 (nearly) standing
+        self.past = deque(maxlen=6)  # (time, cells the beams passed through) of the last scans
+        self.moving_at = -math.inf  # when something last moved near the car
 
     def go(self, name):
         self.goal_name, self.goal = name, self.room["places"][name]
@@ -54,6 +62,7 @@ class Pilot:
         """yaw_delta from the car gyro (MPU-6050) when available, else from the steering command."""
         if yaw_delta is None:
             yaw_delta = distance * (-self.steer / 1000 * self.k_max)
+        self.rolling = 0 if abs(distance) < 0.002 else math.copysign(1, distance)
         old, self.pose = self.pose, nav.advance(self.pose, distance, yaw_delta, self.grid.rear)
         self.filter.moved(old, self.pose, distance)
         if now is None or self.goal is None:
@@ -94,11 +103,14 @@ class Pilot:
             return (bool(px) and 80 <= px[0] < cam.w - 80 and px[1] < cam.h - 20
                     and self.room["camera"]["nearest_person"] < math.hypot(x - then[0], y - then[1]) < 4.0)
 
-        self.tracks.update(vision.people_on_floor(cam, then, boxes), shot, visible)
+        # Nobody further off than `visible` looks: from this low lens 2 pixels are 0.5 m at 4 m, and a wrong spot would stay.
+        self.tracks.update(vision.people_on_floor(cam, then, boxes, 4.0), shot, visible)
 
     def correct(self, old, new):
         """Apply the correction old -> new, measured in the past, to the current pose and the trail."""
         turn = nav.wrap(new[2] - old[2])
+        if math.dist(old[:2], new[:2]) + abs(turn) > 0.05:
+            self.past.clear()  # after such a jump everything would seem to have moved
 
         def move(p):
             x, y = vision.car_to_world(new, vision.world_to_car(old, p))
@@ -143,6 +155,20 @@ class Pilot:
         """
         cfg, res = self.room["lidar"], self.grid.res
         then = min(self.trail, key=lambda e: abs(e[0] - shot))[1] if self.trail else self.pose
+        # The walls correct the pose when no marker is in view. Only for a whole turn: the phone's narrow view is not measured.
+        if free is None and shot - self.matched >= 0.5:
+            self.matched = shot
+            ang, rr = cfg["yaw"] + np.asarray(angles, float), np.asarray(ranges, float)
+            use = (rr > 0.2) & (rr < cfg["max_range"])
+            fit = self.match(then, cfg["x"] + (rr * np.cos(ang))[use], cfg["y"] + (rr * np.sin(ang))[use]) if use.sum() > 60 else None
+            if fit is not None:
+                error = np.array([fit[0] - then[0], fit[1] - then[1], nav.wrap(fit[2] - then[2])])
+                small = math.hypot(*error[:2]) < 0.25 and abs(error[2]) < 0.15  # it keeps a right pose right, it cannot find a lost one
+                better = small and self.filter._update(then, np.eye(3), error, np.diag([0.05 ** 2, 0.05 ** 2, 0.03 ** 2]))
+                if better:
+                    self.misfits = 0  # the walls confirm the pose, so a marker that does not fit hangs in the wrong place
+                    self.correct(then, better)
+                    then = better
         eye = vision.car_to_world(then, (cfg["x"], cfg["y"]))
         a = then[2] + cfg["yaw"] + np.asarray(angles, float)
         r = np.asarray(ranges, float)
@@ -164,14 +190,41 @@ class Pilot:
         if cfg.get("blind"):  # nearer than this the floor is below the picture, so a low box there is not seen
             cv2.circle(clear, tuple(map(int, start[0])), math.ceil(cfg["blind"] / res), 0, -1)
         self.seen[clear.astype(bool)] = -np.inf
+        for t in self.tracks.items:  # the beams pass right through this person: a false detection, or they left
+            spot = cv2.circle(np.zeros_like(clear), self.grid.cell(t["x"], t["y"]), round(0.2 / res), 1, -1)
+            t["missed"] += bool(np.all(clear[spot > 0]))
         near = (r > 0.05) & (r < cfg["max_range"])
         cx, cy = cells(np.where(near, r, 0.0))[near].T
         inside = (cx >= 0) & (cx < self.grid.w) & (cy >= 0) & (cy < self.grid.h)
         cx, cy = cx[inside], cy[inside]
+        # Something now stands where the beams passed half a second ago: it moves, and may be here before the car can stop.
+        if self.past and 0.3 < shot - self.past[0][0] < 1.0:
+            close = np.hypot((cx + 0.5) * res - then[0], (cy + 0.5) * res - then[1]) < MOVING_NEAR
+            if np.count_nonzero(self.past[0][1][cy[close], cx[close]]) >= 2:
+                self.moving_at = shot
+        # 15 cm of slack, because the pose is a little off and edges flicker.
+        slack = np.ones((7, 7), np.uint8)
+        self.past.append((shot, cv2.erode(clear, slack, borderType=cv2.BORDER_CONSTANT, borderValue=0)))
         # A wall, sofa or person already on the map explains the rest. Paths keep `clearance` from those, so
         # anything that sticks out further has to be added.
         new = self.known.dist[cy, cx] > self.car["clearance"]
         self.seen[cy[new], cx[new]] = shot
+
+    def match(self, pose, bx, by):
+        """The pose near `pose` at which the scan points (car frame) lie on the map's walls and furniture, or None."""
+        x, y, yaw = pose
+        for i in range(12):
+            c, s = math.cos(yaw), math.sin(yaw)
+            rx, ry = c * bx - s * by, s * bx + c * by
+            ix = ((x + rx) / self.grid.res).astype(int).clip(0, self.grid.w - 1)
+            iy = ((y + ry) / self.grid.res).astype(int).clip(0, self.grid.h - 1)
+            d = self.walls[iy, ix]
+            ok = d < (0.5 if i < 6 else 0.2)  # what stands further from the map is a person or an unknown thing
+            gx, gy = self.slope[0][iy, ix][ok], self.slope[1][iy, ix][ok]
+            J = np.stack([gx, gy, gy * rx[ok] - gx * ry[ok]], 1)
+            dx, dy, dyaw = np.linalg.solve(J.T @ J + np.eye(3), J.T @ d[ok])
+            x, y, yaw = x - dx, y - dy, yaw - dyaw
+        return (x, y, yaw) if np.mean(d < 0.1) > 0.6 else None
 
     def people(self):
         return [t for t in self.tracks.items if t["hits"] >= 2]
@@ -216,6 +269,16 @@ class Pilot:
             if self.throttle and ((1 if self.throttle > 0 else -1) in self.shut or not self.clear_ahead()):
                 self.follower, self.steer, self.throttle = None, 0, 0  # replan on the next step
                 self.status = "obstacle close, replanning"
+        if self.throttle:
+            least = self.car.get("min_throttle", 0)  # below this the motors do not turn: use only the range above it
+            self.throttle = round(math.copysign(least + abs(self.throttle) * (1 - least / 1000), self.throttle))
+            waiting = "something moves near, waiting"
+            if now - self.moving_at < 0.6:
+                self.steer, self.throttle, self.status = 0, 0, waiting
+            elif self.status == waiting:
+                self.status = "driving"
+        if self.throttle * self.rolling < 0:
+            self.throttle = 0  # stand still before changing direction: the wheel ticks do not tell which way it rolls
         self.give_up(now)
         return self.steer, self.throttle
 

@@ -300,6 +300,84 @@ def test_phone_sees_that_someone_has_left():
     assert not pilot.state()["hits"]
 
 
+def drive_past(people, seconds=2.0):
+    """The pilot drives for some seconds while `people(t)` says who stands where. Returns the throttle of every step."""
+    room, pilot = beside(ROOM, SPINNING, (0.8, 0.9, 0.0))
+    world, out = sim.World(room, [], start=(0.8, 0.9, 0.0)), []
+    pilot.go("Inspection Point")
+    for i in range(round(seconds / 0.1)):
+        world.people = people(i * 0.1)
+        pilot.on_scan(*world.scan(), i * 0.1)
+        out.append(pilot.step(i * 0.1)[1])
+    return out, pilot
+
+
+def test_car_waits_while_someone_walks_near_and_only_then():
+    walking, pilot = drive_past(lambda t: [(0.4 + 0.8 * t, 2.0)])  # past the car, 1.1 m beside its path
+    assert walking[0] and walking[-3:] == [0, 0, 0] and pilot.status == "something moves near, waiting"
+    standing, _ = drive_past(lambda t: [(1.7, 1.6)])
+    assert all(standing)
+
+
+def test_lidar_removes_a_person_the_camera_only_imagined():
+    room, pilot = beside(ROOM, SPINNING, (0.8, 0.9, 0.0))
+    world = sim.World(room, [(1.8, 0.4)], start=(0.8, 0.9, 0.0))
+    pilot.tracks.update([(1.8, 0.4), (1.8, 1.2)], 0.0)  # the second one is not there
+    for i in range(10):
+        pilot.on_scan(*world.scan(), i * 0.1)
+    pilot.on_camera(world.cam, [], {}, 1.0)
+    assert [(t["x"], t["y"]) for t in pilot.tracks.items] == [(1.8, 0.4)]
+
+
+def test_car_stands_still_before_it_changes_direction():
+    """The wheel ticks carry no sign, so a car that still rolls forward after a reverse command would count backwards."""
+    pilot = Pilot(ROOM, (2.0, 0.8, 0.0))
+    pilot.go("Home")
+    pilot.step(0.0)
+    pilot.follower.command = lambda pose: (0, -300)
+    pilot.on_motion(0.02, 0.0, 0.05)
+    assert pilot.step(0.05)[1] == 0
+    pilot.on_motion(0.0, 0.0, 0.1)
+    assert pilot.step(0.1)[1] == -300
+
+
+def test_least_throttle_that_turns_the_motors_is_respected():
+    room = copy.deepcopy(ROOM)
+    room["car"]["min_throttle"] = 400
+    pilot = Pilot(room)
+    pilot.go("Inspection Point")
+    assert pilot.step(0.0)[1] in (580, 700)  # 300 (in a turn) and 500 (cruise) of the range above 400
+
+
+def test_lidar_keeps_the_pose_right_without_any_marker():
+    room, pilot = beside(ROOM, SPINNING, (0.8, 0.9, 0.0))
+    world = sim.World(room, [], start=(0.8, 0.9, 0.0))
+    pilot.pose = (0.9, 0.8, 0.1)  # 14 cm and 6 degrees off
+    for i in range(20):
+        pilot.on_scan(*world.scan(), i * 0.1)
+        pilot.step(i * 0.1)
+    assert math.dist(pilot.pose[:2], world.pose[:2]) < 0.05 and abs(pilot.pose[2]) < 0.03
+    pilot.pose = lost = (3.0, 2.0, 1.5)  # a scan that does not fit the map changes nothing
+    pilot.trail.clear()
+    pilot.on_scan(*world.scan(), 3.0)
+    assert pilot.pose == lost
+
+
+def test_a_marker_in_the_wrong_place_is_ignored_while_the_walls_fit():
+    pose = (4.0, 2.5, 0.0)  # 2 m in front of marker 1
+    room = copy.deepcopy(ROOM)
+    next(m for m in room["markers"] if m["id"] == 1)["y"] += 0.5  # what room.json says; it really hangs 0.5 m further
+    world, pilot = sim.World(ROOM, [], start=pose), Pilot(room, pose)
+    pilot.filter.P = np.diag([0.05, 0.05, 0.03]) ** 2  # sure of its pose after some driving
+    pilot.go("Home")
+    for i in range(30):
+        pilot.on_scan(*world.scan(), i * 0.1)
+        boxes, markers = world.camera()
+        assert 1 in markers
+        pilot.on_camera(world.cam, boxes, {1: markers[1]}, i * 0.1)
+    assert pilot.goal is not None and math.dist(pilot.pose[:2], pose[:2]) < 0.1
+
+
 def test_dashboard_drops_a_hit_when_the_planner_does():
     room, pilot = beside(ROOM, SPINNING, (0.8, 0.9, 0.0))
     pilot.on_scan([-0.1, 0.0, 0.1], [1.0, 1.0, 1.0], 0.0)

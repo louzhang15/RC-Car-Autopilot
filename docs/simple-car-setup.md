@@ -95,7 +95,7 @@ iPhone Pro: in Record3D buy the Wi-Fi streaming pack, choose Settings > Live RGB
 
 Leave out `--car` and `--key` to watch the iPhone's scans without driving. `--lidar none` drives on the map, camera and range sensors only.
 
-**Before every drive:** put the car on a named place, pointing the way `room.json` says (the third number, in degrees), and press that place next to "Car is at". Without this the program assumes Home and drives on a wrong position. Leave at least 3 cm free on every side: in the simulator the car touched an unmapped chair leg that stood 1 cm beside it at the start.
+**Before every drive:** put the car on a named place, pointing the way `room.json` says (the third number, in degrees), and press that place next to "Car is at". Without this the program assumes Home and drives on a wrong position. Clear the floor of shoes, cables and low boxes: what lies below the LiDAR's beam and beside the range sensors' view gets touched. Keep people out of the car's way: in the simulator a walking person was touched in 1 of 5 rooms. Leave at least 3 cm free on every side: in the simulator the car touched an unmapped chair leg that stood 1 cm beside it at the start.
 
 ## 7. First checks, wheels off the ground
 
@@ -108,7 +108,7 @@ Leave out `--car` and `--key` to watch the iPhone's scans without driving. `--li
 7. **iPhone tilt.** Point the car at empty floor. Orange squares there mean `pitch_deg` or `height` is wrong.
 8. **LiDAR loss.** Unplug the sensor, or stop Record3D, while the wheels turn. The status must change to "stopped: LiDAR feed lost" within about a second.
 
-Then, on the floor, measure `ticks_per_metre` (2 m straight) and `min_turn_radius`, set `cruise_throttle` to 400 (more if the car does not start at 240, which it uses in turns), and make one short trip with a hand near the space bar.
+Then, on the floor, measure `ticks_per_metre` (2 m straight), `min_turn_radius`, `min_throttle` (the lowest throttle, 0 to 1000, at which the car starts to roll) and the stopping distance from cruise speed (it must be under 20 cm). Set `cruise_throttle` to 400, and make one short trip with a hand near the space bar.
 
 ## If something does not work
 
@@ -120,5 +120,6 @@ Then, on the floor, measure `ticks_per_metre` (2 m straight) and `min_turn_radiu
 | "stopped: range sensor not answering" | A dashboard number of -2 shows which one. Check its wires, then switch the car off and on |
 | "stopped: gyro not answering" | A loose MPU-6050 wire or a dip in its supply. Switch the car off and on, and keep it still for the first 10 seconds |
 | "stopped: position lost" | The car was pushed or lifted, `gyro_sign` is wrong, or a wall marker is not where `room.json` says. Put the car on a named place and press that place next to "Car is at" |
+| "something moves near, waiting" | Someone walks within 1.3 m of the car. It drives on when nothing has moved there for 0.6 s |
 | The car stops now and then with "no reply from car" or "camera feed lost" | Weak Wi-Fi. Connect the laptop to the router by cable |
-| "stopped: wheels not turning" | SLP is not at 3V3, or the encoder wire is not on GPIO 27 |
+| "stopped: wheels not turning" | SLP is not at 3V3, or the encoder wire is not on GPIO 27, or `min_throttle` in `room.json` is too low |

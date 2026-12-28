@@ -21,7 +21,7 @@
     "Inspection Point": [4.6, 1.0, 0]
   },
   "car": {
-    "_note": "The simple 229 x 118 mm car. Sizes come from the 3D model, not a built car: measure yours. ticks_per_metre assumes a 7-pulse encoder, a 100:1 N20 gearbox and 50 mm wheels.",
+    "_note": "The simple 229 x 118 mm car. Sizes come from the 3D model, not a built car: measure yours. ticks_per_metre assumes a 7-pulse encoder, a 100:1 N20 gearbox and 50 mm wheels. min_throttle: the lowest throttle (0 to 1000) at which the loaded car starts to roll.",
     "length": 0.229,
     "width": 0.118,
     "wheelbase": 0.130,
@@ -31,6 +31,7 @@
     "clearance": 0.10,
     "ticks_per_metre": 4456.0,
     "cruise_throttle": 500,
+    "min_throttle": 0,
     "allow_reverse": true,
     "gyro_sign": 1,
     "range_sensors": {
