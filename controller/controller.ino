@@ -1,8 +1,10 @@
 // ESP32 car controller: laptop commands over Wi-Fi UDP (or USB serial on the bench)
 // drive the steering servo and the motors. Receiver.h owns the
-// 250 ms failsafe; every stop path stops the motors. An MPU-6050 on the same I2C
+// 250 ms failsafe, guardMotors() keeps it working while loop() is blocked, and
+// every stop path stops the motors. An MPU-6050 on the same I2C
 // wires as the four range sensors gives the heading the laptop uses between wall markers.
 // A spinning LiDAR (LDROBOT LD19 or STL-19P) on LIDAR_RX_PIN is passed on to the laptop untouched.
+#include <Ticker.h>
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <Wire.h>
@@ -41,6 +43,8 @@ constexpr uint8_t MPU_ADDR = 0x68;
 constexpr float GYRO_LSB_PER_DPS = 65.5f;                    // +-500 dps range
 
 Receiver receiver;
+volatile uint32_t frameAt = 0;  // millis() of the last frame the car obeyed
+Ticker motorGuard;
 WiFiUDP udp;
 struct Range {
   int xshutPin;
@@ -74,7 +78,9 @@ bool startRange(Range& r) {
   if (!r.chip.init()) return false;
   r.chip.setAddress(r.address);
   r.chip.setDistanceMode(VL53L1X::Short);
-  r.chip.setMeasurementTimingBudget(33000);
+  // Shorter than the period below, or every second reading is skipped (ST UM2510). The library leaves out ST's 1.075
+  // clock correction, so its 33 ms are about 31 ms.
+  r.chip.setMeasurementTimingBudget(25000);
   r.chip.setROISize(16, 6);  // full width, reduced height: the full cone would see the floor from 6 cm up
   r.chip.startContinuous(33);
   return true;
@@ -118,32 +124,44 @@ bool mpuWrite(uint8_t reg, uint8_t value) {
   return Wire.endTransmission() == 0;
 }
 
-bool gyroZ(float& raw) {
+bool mpuRead(uint8_t reg, uint8_t count) {
   Wire.beginTransmission(MPU_ADDR);
-  Wire.write(0x47);  // GYRO_ZOUT_H
-  if (Wire.endTransmission(false) != 0 || Wire.requestFrom(MPU_ADDR, uint8_t(2)) != 2) return false;
-  raw = int16_t((Wire.read() << 8) | Wire.read());
+  Wire.write(reg);
+  return Wire.endTransmission(false) == 0 && Wire.requestFrom(MPU_ADDR, count) == count;
+}
+
+// Also false after a dip in the chip's supply: it then sleeps with its settings cleared and answers 0 for every rate.
+bool gyroZ(float& raw) {
+  if (!mpuRead(0x1B, 1) || Wire.read() != 0x08 || !mpuRead(0x47, 2)) return false;  // GYRO_CONFIG, GYRO_ZOUT_H
+  int high = Wire.read();
+  raw = int16_t(high << 8 | Wire.read());
   return true;
 }
 
-// Car must stand still for the first second after power-on while the bias is measured.
+// Car must stand still for a second while the bias is measured. If the rate varies by 2 dps the car was moved and the
+// measurement starts again, up to 10 times; after that the car reports no heading instead of one that keeps turning.
 void startGyro() {
-  mpuOk = mpuWrite(0x6B, 0x00) && mpuWrite(0x1A, 0x03) && mpuWrite(0x1B, 0x08);  // wake, 44 Hz filter, +-500 dps
-  if (!mpuOk) return;
-  delay(100);
-  float sum = 0, raw;
-  int n = 0;
-  for (int i = 0; i < 400; i++, delay(2))
-    if (gyroZ(raw)) sum += raw, n++;
-  mpuOk = n > 300;
-  gyroBias = n ? sum / n : 0;
+  for (int attempt = 0; attempt < 10 && !mpuOk; attempt++) {
+    if (!mpuWrite(0x6B, 0x00) || !mpuWrite(0x1A, 0x03) || !mpuWrite(0x1B, 0x08)) return;  // wake, 44 Hz filter, +-500 dps
+    delay(100);
+    float sum = 0, low = 40000, high = -40000, raw;
+    int n = 0;
+    for (int i = 0; i < 400; i++, delay(2))
+      if (gyroZ(raw)) sum += raw, n++, low = min(low, raw), high = max(high, raw);
+    mpuOk = n > 300 && high - low < 2 * GYRO_LSB_PER_DPS;
+    gyroBias = n ? sum / n : 0;
+  }
   gyroMicros = micros();
 }
 
 void updateYaw() {
   float raw;
   uint32_t now = micros();
-  if (!mpuOk || now - gyroMicros < 5000 || !gyroZ(raw)) return;
+  if (!mpuOk || now - gyroMicros < 5000) return;
+  if (!gyroZ(raw)) {
+    if (now - gyroMicros > 200000) mpuOk = false;  // report no heading instead of a frozen one
+    return;
+  }
   float rate = (raw - gyroBias) / GYRO_LSB_PER_DPS;
   if (receiver.throttle() == 0 && fabsf(rate) < 0.5f)
     gyroBias += 0.002f * (raw - gyroBias);  // parked: follow the slow zero drift instead of turning the map
@@ -154,18 +172,37 @@ void updateYaw() {
 
 void writeUs(int pin, int us) { ledcWrite(pin, uint32_t(us) * 65535 / 20000); }
 
-void drive() {
-  int steer = receiver.steering(), gas = receiver.throttle();
-  if (blocked(gas)) gas = 0;
-  writeUs(SERVO_PIN, STEER_CENTER_US + steer * STEER_SPAN_US / 1000);
+void setMotors(int gas) {
   if (!DRV8833) {
     writeUs(ESC_PIN, ESC_NEUTRAL_US + gas * (gas > 0 ? ESC_MAX_FWD_US : ESC_MAX_REV_US) / 1000);
     return;
   }
-  // Both inputs high is the DRV8833's brake, so a stop holds the car instead of letting it roll on.
+  // Both inputs high is the DRV8833's brake, so a stop holds the car instead of letting it roll on. Driving pulses one
+  // input low and keeps the other high (slow decay): with the other low an N20 has almost no torque below half throttle.
   uint32_t duty = uint32_t(abs(gas)) * 1023 * MOTOR_MAX_PERCENT / 100000;
-  ledcWrite(MOTOR_FWD_PIN, gas > 0 ? duty : gas < 0 ? 0 : 1023);
-  ledcWrite(MOTOR_REV_PIN, gas < 0 ? duty : gas > 0 ? 0 : 1023);
+  ledcWrite(MOTOR_FWD_PIN, gas < 0 ? 1023 - duty : 1023);
+  ledcWrite(MOTOR_REV_PIN, gas > 0 ? 1023 - duty : 1023);
+}
+
+void drive() {
+  int steer = receiver.steering(), gas = receiver.throttle();
+  writeUs(SERVO_PIN, STEER_CENTER_US + steer * STEER_SPAN_US / 1000);
+  setMotors(blocked(gas) ? 0 : gas);
+}
+
+// Runs in the timer task on the other core, so the 250 ms stop also works while loop() is blocked.
+void guardMotors() {
+  uint32_t last = frameAt;
+  if (millis() - last >= Receiver::timeoutMs) setMotors(0);
+}
+
+// A crash or the watchdog restarts only the CPU (esp_restart in esp_system.h): without this the PWM hardware drives the
+// motors on through the crash report and the reboot, until setup() runs again.
+void stopOnCrash(arduino_panic_info_t*, void*) {
+  for (int pin : {MOTOR_FWD_PIN, MOTOR_REV_PIN}) {
+    gpio_set_level(gpio_num_t(pin), DRV8833);  // both high is the brake; no pulses is neutral for a speed controller
+    gpio_set_direction(gpio_num_t(pin), GPIO_MODE_OUTPUT);  // takes the pin away from the PWM hardware
+  }
 }
 
 // Sends the LiDAR's bytes to the laptop five packets (235 bytes) at a time; the laptop checks each packet's checksum.
@@ -213,6 +250,7 @@ void feedLine(const char* text, size_t len, uint32_t now, bool overUdp) {
     Receiver::Event e = receiver.feed(text[i], now);
     if (e != Receiver::None) event = e;
   }
+  if (event == Receiver::Hint) frameAt = now;
   drive();
   report(event, overUdp);
 }
@@ -227,6 +265,8 @@ void setup() {
     ledcAttach(ESC_PIN, 50, 16);
   }
   drive();  // neutral first so the ESC arms safely
+  motorGuard.attach_ms(20, guardMotors);
+  set_arduino_panic_handler(stopOnCrash, nullptr);
   Serial2.setRxBufferSize(8192);  // 0.4 s of LiDAR bytes (about 20 kB a second), in case Wi-Fi stalls the loop
   Serial2.begin(230400, SERIAL_8N1, LIDAR_RX_PIN, -1);
   for (Range& r : ranges) {  // hold every range sensor in reset
@@ -248,7 +288,7 @@ void setup() {
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   udp.begin(UDP_PORT);
 
-  // If the loop ever hangs, restart. The pulses stop, which the speed controller treats as neutral.
+  // If the loop ever hangs, restart. guardMotors() has stopped the motors by then.
   esp_task_wdt_config_t watchdog = {.timeout_ms = 500, .idle_core_mask = 0, .trigger_panic = true};
   esp_task_wdt_reconfigure(&watchdog);
   enableLoopWDT();
@@ -273,9 +313,16 @@ void loop() {
 
   // One UDP packet is one command line, prefixed with "<PILOT_KEY> ".
   int size = udp.parsePacket();
+  static uint32_t heardAt = 0;
+  if (size > 0) heardAt = now;
+  if (now - heardAt > 1000) {  // 6 empty packets fill the socket's queue and parsePacket() never sees them: open a new one
+    heardAt = now;
+    udp.begin(UDP_PORT);
+  }
   if (size > 0) {
     char packet[96];
     int len = udp.read(packet, sizeof packet - 1);
+    udp.clear();  // the unread rest of a longer packet would make parsePacket() return 0 for ever
     size_t body;
     if (size < int(sizeof packet) - 1 && len == size && authorized(packet, len, body)) {
       pilotIp = udp.remoteIP();

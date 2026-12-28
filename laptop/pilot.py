@@ -37,6 +37,7 @@ class Pilot:
         self.shut = ()  # directions (1, -1) a range sensor blocks right now
         self.trail = deque(maxlen=40)  # (time, pose) for the last 2 s
         self.filter = nav.Filter()
+        self.misfits = 0  # marker sightings in a row that do not fit the pose
 
     def go(self, name):
         self.goal_name, self.goal = name, self.room["places"][name]
@@ -79,7 +80,11 @@ class Pilot:
                     continue
                 better = self.filter.marker(then, by_id[mid], *seen)
                 if not better:
+                    self.misfits += 1
+                    if self.misfits >= 10 and self.goal is not None:  # pushed or lifted without the wheels turning
+                        self.stop("stopped: position lost")
                     continue
+                self.misfits = 0
                 self.correct(then, better)
                 then = better
                 self.fixes += 1

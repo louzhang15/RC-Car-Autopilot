@@ -31,7 +31,7 @@ The last command prints `ARMED,0,0`, `HINT,-375,300` and `STOP,0,0`. The stdin m
 - Sequence runs 0 to 65535 and wraps; each frame must be newer than the last (forward step below 32768).
 - `STOP`, a lost-lock frame (valid 0), a malformed line, an old or repeated sequence, or 250 ms without a frame all latch neutral steering and throttle. Resume needs a fresh `ARM` and a newer frame.
 - Forward throttle is cut while the front VL53L1X reads under 300 mm or a front corner one reads under 150 mm, and reverse while the rear one reads under 300 mm. A sensor that gives no reading for 200 ms blocks its direction too.
-- If the main loop hangs for 500 ms the watchdog restarts the board, which ends the pulses.
-- Every event is answered with `T,EVENT,steer,throttle,hall_ticks,front,rear,left,right,yaw` to the sender. Ranges are in millimetres: `-1` when nothing is near and `-2` when that sensor is not working. `yaw` is the MPU-6050 heading in hundredths of a degree, counter-clockwise positive, or `-` when no gyro answers.
+- A timer on the other core stops the motors 250 ms after the last obeyed frame even if the main loop hangs. After 500 ms the watchdog restarts the board. A crash stops the motors at once: the restart itself does not, because the PWM hardware runs on through it.
+- Every event is answered with `T,EVENT,steer,throttle,hall_ticks,front,rear,left,right,yaw` to the sender. Ranges are in millimetres: `-1` when nothing is near and `-2` when that sensor is not working. `yaw` is the MPU-6050 heading in hundredths of a degree, counter-clockwise positive, or `-` when no gyro answers, it stops answering for 200 ms, or the car never stood still at power-on.
 
 The shared key is sent in plain text, so anyone on the same Wi-Fi who captures a packet can drive the car. Use a home network you control.

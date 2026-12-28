@@ -300,10 +300,12 @@ class Filter:
 
     def __init__(self, position_sigma=0.25, heading_sigma=0.17):
         self.P = np.diag([position_sigma ** 2, position_sigma ** 2, heading_sigma ** 2])
+        self.rolled = True  # since a marker's facing angle was last used
 
     def moved(self, old, new, distance):
         F = np.array([[1, 0, old[1] - new[1]], [0, 1, new[0] - old[0]], [0, 0, 1.0]])
         d = abs(distance)
+        self.rolled = self.rolled or d > 0
         turn = abs(wrap(new[2] - old[2]))
         self.P = F @ self.P @ F.T + np.diag([0.002 * d, 0.002 * d, 0.001 * d + 0.0004 * turn + 2e-6])
 
@@ -330,6 +332,9 @@ class Filter:
         better = self._update(pose, np.array([[-c, -s, hy], [s, -c, -hx]]), np.array([seen[0] - hx, seen[1] - hy]), R)
         if better is None:
             return None
+        if not self.rolled:  # parked: the facing angle is wrong the same way in every picture
+            return better
+        self.rolled = False
         error = np.array([wrap(seen_yaw - better[2])])
         return self._update(better, np.array([[0, 0, 1.0]]), error, np.array([[0.25 ** 2]])) or better
 

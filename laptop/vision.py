@@ -1,5 +1,6 @@
 """Camera geometry, wall-marker localization and person detection."""
 import math
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -86,13 +87,17 @@ def locate_marker(cam, corners, marker, size):
     return (float(pos[0]), float(pos[1])), wrap(marker["yaw"] - math.atan2(normal[1], normal[0]))
 
 
+# Weights trained on pictures of the owner's rooms. Git ignores the file, because the pictures are private.
+OWN_WEIGHTS = Path(__file__).with_name("person.pt")
+
+
 class PersonDetector:
     """YOLO (pip install ultralytics) when available, else OpenCV's built-in HOG people detector."""
 
     def __init__(self):
         try:
             from ultralytics import YOLO
-            self.yolo = YOLO("yolov8n.pt")
+            self.yolo = YOLO(str(OWN_WEIGHTS) if OWN_WEIGHTS.exists() else "yolov8n.pt")
         except ImportError:
             self.yolo = None
             self.hog = cv2.HOGDescriptor()

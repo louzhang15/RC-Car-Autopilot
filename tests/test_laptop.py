@@ -232,6 +232,34 @@ def test_lidar_forgets_what_has_moved_away():
     assert not pilot.state()["hits"]
 
 
+def watch(world, pilot, pictures, start=0.0):
+    for i in range(pictures):
+        pilot.step(start + 0.1 * i)
+        boxes, markers = world.camera()
+        assert markers
+        pilot.on_camera(world.cam, boxes, markers, start + 0.1 * i)
+
+
+def test_a_car_that_was_pushed_stops_instead_of_driving_on_a_wrong_position():
+    pose = (4.0, 2.5, 0.0)  # 2 m in front of marker 1
+    world, pilot = sim.World(ROOM, [], start=pose), Pilot(ROOM, pose)
+    watch(world, pilot, 20)
+    world.pose = (4.0, 2.5, math.radians(15))  # someone's foot; neither the wheels nor the gyro noticed
+    pilot.go("Home")
+    watch(world, pilot, 12, 2.0)
+    assert pilot.status == "stopped: position lost"
+
+
+def test_a_parked_car_does_not_drift():
+    """A marker's facing angle is read wrong the same way in every picture, so 300 pictures are no better than one."""
+    pose = (3.0, 3.3, 0.0)  # 3 m from marker 1 and 0.8 m to its side
+    for seed in range(5):
+        world, pilot = sim.World(ROOM, [], start=pose, seed=seed), Pilot(ROOM, pose)
+        watch(world, pilot, 300)
+        assert math.hypot(pilot.pose[0] - pose[0], pilot.pose[1] - pose[1]) < 0.2, (seed, pilot.pose)
+        assert abs(math.degrees(pilot.pose[2])) < 5, (seed, pilot.pose)
+
+
 @pytest.mark.parametrize("order", [1, -1])  # POST /scan may send either way round
 def test_a_hole_in_the_scan_does_not_erase_a_person(order):
     """One lost Wi-Fi packet is five LD19 packets, 48 degrees of the circle."""
@@ -407,6 +435,19 @@ def test_link_recovers_after_laptop_restart_and_late_car():
     asyncio.run(scenario())
 
 
+def test_link_ignores_a_late_reply_from_before_its_arm():
+    async def scenario():
+        car = link.CarLink("x", "k3y")
+        car.transport = type("Sink", (), {"sendto": lambda self, data: None})()
+        car.drive(0, 300)
+        for event in ("LOCKED", "ARMED", "HINT"):  # this LOCKED answers a frame sent before the ARM
+            car.datagram_received(f"T,{event},0,0,0,-1,-1,-1,-1,-".encode(), None)
+            assert car.armed, event
+        car.datagram_received(b"T,LOCKED,0,0,0,-1,-1,-1,-1,-", None)
+        assert not car.armed
+    asyncio.run(scenario())
+
+
 def test_carried_or_restarted_car_does_not_corrupt_the_pose():
     import server
 
@@ -422,6 +463,20 @@ def test_carried_or_restarted_car_does_not_corrupt_the_pose():
     app.pilot.go("B")
     app.odometry({**t, "ticks": 0, "yaw": 0.0}, 0.1)
     assert app.pilot.pose == before and app.pilot.status == "stopped: car restarted"
+    app.odometry(t, 0.2)
+    app.pilot.go("B")
+    app.odometry({**t, "yaw": None}, 0.3)  # loose gyro wire
+    assert app.pilot.status == "stopped: gyro not answering"
+
+
+def test_person_detector_prefers_the_owners_own_weights(monkeypatch, tmp_path):
+    loaded = []
+    monkeypatch.setitem(sys.modules, "ultralytics", SimpleNamespace(YOLO=loaded.append))
+    monkeypatch.setattr(vision, "OWN_WEIGHTS", tmp_path / "person.pt")
+    vision.PersonDetector()
+    (tmp_path / "person.pt").write_bytes(b"")
+    vision.PersonDetector()
+    assert loaded == ["yolov8n.pt", str(tmp_path / "person.pt")]
 
 
 def test_person_detector_runs_on_a_picture():
@@ -443,7 +498,7 @@ def test_server_drives_the_car_over_udp(monkeypatch):
         if request.query.get("k") != "camkey":
             raise web.HTTPForbidden()
         shots.append(1)
-        return web.Response(body=jpeg.tobytes(), content_type="image/jpeg")
+        return web.Response(body=jpeg.tobytes(), content_type="image/jpeg", headers={"X-Age-Ms": "200"})
 
     # What an LD19 at Home sends in one turn, as the car's ESP32 would pass it on.
     _, around = sim.World(ROOM, []).scan()
@@ -473,6 +528,7 @@ def test_server_drives_the_car_over_udp(monkeypatch):
             assert (await client.post("/go?k=tok", json={"place": "B"})).status == 200
             await asyncio.sleep(0.3)
             state = await (await client.get("/state?k=tok")).json()
+            assert state["frame_age"] >= 0.2  # the camera said how old its picture was
             assert state["status"] == "stopped: LiDAR feed lost", state["status"]
             assert (await client.post("/scan?k=tok", json={"angles": [0, 1], "ranges": [1]})).status == 400
             assert (await client.post("/scan?k=tok", json={"angles": [0.0], "ranges": [9.0]})).status == 200

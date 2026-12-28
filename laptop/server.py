@@ -88,10 +88,12 @@ class App:
         """Fetch one JPEG at a time from the ESP32-CAM; the drive loop halts if frames stop."""
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=1.0)) as http:
             while True:
-                shot = time.monotonic()  # the camera hands out its newest picture, so this is close to when it was taken
+                shot = time.monotonic()
                 try:
                     async with http.get(self.camera) as r:
                         jpeg = await r.read() if r.status == 200 else None
+                        age = r.headers.get("X-Age-Ms", "")
+                        shot -= int(age) / 1000 if age.isdecimal() else 0  # how old the picture was when asked for
                 except (aiohttp.ClientError, asyncio.TimeoutError):
                     jpeg = None
                 if not jpeg:
@@ -150,6 +152,8 @@ class App:
             if self.pilot.goal is not None:
                 self.halt("stopped: car restarted")
             return
+        if yaw is None and last_yaw is not None and self.pilot.goal is not None:
+            self.halt("stopped: gyro not answering")
         d = self.direction * (ticks - last_ticks) / self.room["car"]["ticks_per_metre"]
         yaw_delta = None
         if yaw is not None and last_yaw is not None:

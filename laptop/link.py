@@ -33,6 +33,7 @@ class CarLink(asyncio.DatagramProtocol):
         self.seq, self.armed, self.transport = 0, False, None
         self.telemetry = None
         self.telemetry_time = 0.0
+        self.arming = 0.0  # an ARM sent before this time may still be on its way
 
     async def open(self):
         loop = asyncio.get_running_loop()
@@ -53,6 +54,10 @@ class CarLink(asyncio.DatagramProtocol):
         t = parse_telemetry(data.decode("ascii", "replace"))
         if t:
             self.telemetry, self.telemetry_time = t, asyncio.get_running_loop().time()
+            if t["event"] == "ARMED":
+                self.arming = 0.0
+            if t["event"] == "LOCKED" and self.telemetry_time < self.arming:
+                return  # answers a frame sent before that ARM. A second ARM would stop the car that the first one armed.
             if t["event"] in ("STOP", "TIMEOUT", "INVALID", "LOST", "REPLAY", "LOCKED"):
                 self.armed = False
             if t["event"] == "REPLAY":
@@ -67,6 +72,7 @@ class CarLink(asyncio.DatagramProtocol):
     def arm(self):
         self._send("ARM")
         self.armed = True
+        self.arming = asyncio.get_running_loop().time() + 0.25
 
     def drive(self, steer, throttle):
         if not self.armed:

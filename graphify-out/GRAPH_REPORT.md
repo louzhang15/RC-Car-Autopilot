@@ -1,17 +1,17 @@
-# Graph Report - lidar-autopilot  (2026-12-27)
+# Graph Report - lidar-autopilot  (2026-12-28)
 
 ## Corpus Check
-- 30 files · ~26,846 words
+- 30 files · ~28,340 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 5 file(s) not represented in the graph (top: (none) 3, .ino 2)
 
 ## Summary
-- 541 nodes · 962 edges · 27 communities (14 shown, 13 thin omitted)
-- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 60 edges (avg confidence: 0.86)
+- 548 nodes · 975 edges · 28 communities (14 shown, 14 thin omitted)
+- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 62 edges (avg confidence: 0.86)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `b2c3e64d`
+- Built from commit: `e0cff402`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -31,17 +31,19 @@
 - Follower
 - Filter
 - test_server_drives_the_car_over_udp
+- test_laptop.py
 - Record3D
 - parametrize
 - beside
 - test_dashboard_script_has_no_syntax_error
-- test_carried_or_restarted_car_does_not_corrupt_the_pose
 - test_person_stepping_in_front_is_never_hit
 - test_server_without_hardware_drives_the_simulated_car
 - test_planner_reaches_a_goal_with_a_person_beside_it_and_gives_up_fast
+- test_a_parked_car_does_not_drift
+- test_link_ignores_a_late_reply_from_before_its_arm
 
 ## God Nodes (most connected - your core abstractions)
-1. `Pilot` - 27 edges
+1. `Pilot` - 29 edges
 2. `Receiver` - 21 edges
 3. `App` - 20 edges
 4. `run()` - 17 edges
@@ -71,7 +73,7 @@
 - **Inspection mission: destination, verified photo, return** — docs_implementation_plan_runner, docs_product_requirements_point, docs_implementation_plan_arrival, docs_implementation_plan_photo, docs_product_requirements_home [EXTRACTED 1.00]
 - **Layered stopping and explicit restart** — docs_product_requirements_r04, docs_implementation_plan_supervisor, docs_implementation_plan_watchdog, docs_implementation_plan_latch, docs_implementation_plan_preflight [EXTRACTED 1.00]
 
-## Communities (27 total, 13 thin omitted)
+## Communities (28 total, 14 thin omitted)
 
 ### Community 0 - "test_lidar.py"
 Cohesion: 0.08
@@ -84,10 +86,6 @@ Nodes (49): Acceptance evidence and fault checks, Arrival: navigation success, f
 ### Community 3 - "mission.js"
 Cohesion: 0.24
 Nodes (17): buttons(), canvas, ctx, el(), enter(), fault(), finish(), frame() (+9 more)
-
-### Community 4 - "CarLink"
-Cohesion: 0.17
-Nodes (3): CarLink, command_line(), parse_telemetry()
 
 ### Community 5 - "Receiver"
 Cohesion: 0.08
@@ -107,7 +105,7 @@ Nodes (8): How it works, seen_through(), start(), Car, Decoder, run(), World, ca
 
 ### Community 10 - "server.py"
 Cohesion: 0.06
-Nodes (20): decode_depth(), lens(), depth_to_scan(), advance(), arc(), load_room(), plan(), key() (+12 more)
+Nodes (21): decode_depth(), lens(), depth_to_scan(), command_line(), advance(), arc(), load_room(), plan() (+13 more)
 
 ### Community 11 - "Build guide: laptop-driven autopilot car"
 Cohesion: 0.07
@@ -129,18 +127,22 @@ Nodes (8): test_a_hole_in_the_scan_does_not_erase_a_person(), test_lidar_drives_
 Cohesion: 0.29
 Nodes (6): beside(), test_dashboard_drops_a_hit_when_the_planner_does(), test_lidar_ignores_the_car_itself(), test_lidar_keeps_a_box_that_stands_against_the_sofa(), test_phone_does_not_erase_a_low_box_it_can_no_longer_see(), test_phone_sees_that_someone_has_left()
 
+### Community 27 - "test_a_parked_car_does_not_drift"
+Cohesion: 0.50
+Nodes (3): test_a_car_that_was_pushed_stops_instead_of_driving_on_a_wrong_position(), test_a_parked_car_does_not_drift(), watch()
+
 ## Knowledge Gaps
 - **22 isolated node(s):** `cr_`, `discard_`, `Armed`, `Hint`, `Invalid` (+17 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 218 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **13 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 221 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **14 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Pilot` connect `Pilot` to `sim.py`, `server.py`, `parametrize`, `beside`?**
-  _High betweenness centrality (0.062) - this node is a cross-community bridge._
-- **Are the 8 inferred relationships involving `Pilot` (e.g. with `App` and `beside()`) actually correct?**
-  _`Pilot` has 8 INFERRED edges - model-reasoned connections that need verification._
+- **Why does `Pilot` connect `Pilot` to `sim.py`, `server.py`, `parametrize`, `beside`, `test_a_parked_car_does_not_drift`?**
+  _High betweenness centrality (0.064) - this node is a cross-community bridge._
+- **Are the 10 inferred relationships involving `Pilot` (e.g. with `App` and `beside()`) actually correct?**
+  _`Pilot` has 10 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `cr_`, `discard_`, `Armed` to the rest of the system?**
   _22 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `test_lidar.py` be split into smaller, more focused modules?**

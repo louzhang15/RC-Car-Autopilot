@@ -27,7 +27,7 @@ Not verified: that the STL-19P's packets match the LD19's byte for byte (two ope
 | Sensor pin | Goes to |
 |---|---|
 | 1 Tx | ESP32 GPIO 16 |
-| 2 PWM | Nothing. Waveshare's page for the D500 says it then holds 10 turns a second by itself. For an older LD19 follow its own manual |
+| 2 PWM | GND. The STL-19P data sheet (3.2 and 5.3) says it "must be grounded" when no speed signal is used, and it then holds 10 turns a second. Waveshare's page allows an open pin, but an open wire beside the motors can pick up pulses that the sensor reads as a speed signal |
 | 3 GND | Common ground |
 | 4 5 V | The regulator's output, with the capacitor across pins 3 and 4. Not the ESP32's 5 V pin |
 
